@@ -11,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { setup } from "./setup.ts";
 import { seed } from "./harness.ts";
+import { PLUGIN_VERSION } from "../extensions/src/version.ts";
+import { pathToFileURL } from "node:url";
 import { CASES } from "./cases.ts";
 
 const SELF = new URL(import.meta.url).pathname;
@@ -40,6 +42,35 @@ if (!selected.length) {
 let total = 0;
 let failed = 0;
 const failures: string[] = [];
+
+// 纯函数断言不依赖 STORE，不必逐个子进程；先换临时 HOME 再加载 src（paths.ts 顶层 healLegacyNames 只在临时目录空转）
+const originalHome = process.env.HOME;
+const pureHome = fs.mkdtempSync(path.join(os.tmpdir(), "lmtest-pure-"));
+process.env.HOME = pureHome;
+const extractModule = (await import(pathToFileURL(path.join(path.dirname(SELF), "under-test/src/extract.ts")).href)) as typeof import("../extensions/src/extract.ts");
+const pkgVersion = (JSON.parse(fs.readFileSync(path.join(path.dirname(SELF), "..", "package.json"), "utf8")) as { version: string }).version;
+const pureChecks = [
+  {
+    name: "gateActivityLine enforce 精确输出",
+    ok: extractModule.gateActivityLine("enforce", 3, 1, "agent_settled") === "auto-extract gates mode=enforce accepted=3 gated=1 (agent_settled)",
+    detail: extractModule.gateActivityLine("enforce", 3, 1, "agent_settled"),
+  },
+  {
+    name: "gateActivityLine shadow 0/0 也输出",
+    ok: extractModule.gateActivityLine("shadow", 0, 0, "manual") === "auto-extract gates mode=shadow accepted=0 gated=0 (manual)",
+    detail: extractModule.gateActivityLine("shadow", 0, 0, "manual"),
+  },
+  { name: "PLUGIN_VERSION 与 package.json 一致", ok: PLUGIN_VERSION === pkgVersion, detail: `${PLUGIN_VERSION} / ${pkgVersion}` },
+];
+if (originalHome === undefined) delete process.env.HOME;
+else process.env.HOME = originalHome;
+fs.rmSync(pureHome, { recursive: true, force: true });
+total += pureChecks.length;
+const pureBad = pureChecks.filter((c) => !c.ok);
+failed += pureBad.length;
+if (pureBad.length) failures.push(`pure: ${pureBad.map((b) => b.name).join(", ")}`);
+console.log(`\n${pureBad.length ? "✗" : "✓"} pure  (版本常量 / 闸计数行纯函数)  0ms`);
+for (const c of pureChecks) console.log(`${c.ok ? "  ✓" : "  ✗"} ${c.name}${c.detail ? ` — ${c.detail}` : ""}`);
 
 for (const c of selected) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), `lmtest-${c.id}-`));

@@ -287,6 +287,11 @@ export function applyExtractionGate(candidates: ExtractionCandidate[], userText:
   return { accepted, gated };
 }
 
+/** 每次抽取必落一行 activity（gated=0 也落，补「跑了但零拦截」的观测缺口）；纯函数便于测试锁定格式 */
+export function gateActivityLine(mode: ExtractionGateMode, accepted: number, gated: number, trigger: string): string {
+  return `auto-extract gates mode=${mode} accepted=${accepted} gated=${gated} (${trigger})`;
+}
+
 /** 台账行（JSON 行形状，字段名与落盘键逐字一致） */
 interface ExtractGateRow {
   "ts": string;
@@ -477,6 +482,7 @@ async function runExtraction(text: string, userText: string, ctx: any, reason: s
     const { accepted, gated } = applyExtractionGate(candidates, userText, mode);
     recordExtractionGates(gated, reason, mode);
     logger.debug(`extraction gates (${mode}): accepted=${accepted.length} gated=${gated.length}`);
+    logger.activity(gateActivityLine(mode, accepted.length, gated.length, reason));
     let n = 0;
     const decisions = decideExtractionBatch(
       accepted,

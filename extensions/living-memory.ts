@@ -24,6 +24,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import * as fs from "node:fs";
 
 import { cfg, clock, logger, refreshConfig, setClock, setConfig, setLogger, setSettingsReader } from "./src/config";
+import { PLUGIN_VERSION } from "./src/version";
 import { normSubject, textOf } from "./src/text";
 import { ACTIVE, KINDS, type Entry, type Meta } from "./src/manifest";
 import {
@@ -864,7 +865,8 @@ function refreshProfile(dry = true): string {
   });
 
   // 开屏扫描：到期/待确认 → 常驻 widget
-  pi.on("session_start", async (_event: any, ctx: any) => {
+  pi.on("session_start", async (event: any, ctx: any) => {
+    logger.activity(`loaded version=${PLUGIN_VERSION} reason=${event.reason} gate=${cfg.extractGate ? "enforce" : "shadow"}`);
     try {
       const cleaned = autoTriage("session_start");
       if (cleaned.length) ctx.ui.notify(`living memory 自动清理（A 档）${cleaned.length} 条：${cleaned.join("；")}`, "info");
