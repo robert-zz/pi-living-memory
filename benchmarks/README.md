@@ -1,12 +1,12 @@
 # 基准（召回 + 抽取回放）
 
 回答「这次改动有没有把真实提问的检索变差」——只评检索，不做全自动答案判定。
-56 条真实提问的 `gold` 是期望命中的条目 id；答案对不对由人工抽检校准（见文末）。
+70 条真实提问的 `gold` 是期望命中的条目 id；答案对不对由人工抽检校准（见文末）。
 另含 `--extract` 抽取决策回放：只测「解析 → 归一 → 冲突/配额」这层，不联网、报告型、不进发布门禁（见文末）。
 
 ```
 benchmarks/
-  questions.jsonl     # 56 题：{id, q, cat, scope, gold}；gold=[] 表示 absent（库里没有）
+  questions.jsonl     # 70 题：{id, q, cat, scope, gold}；gold=[] 表示 absent（20 题，库里没有）
   questions-retired.jsonl  # 3 题：退役金标原行 + retired_at / retire_reason
   extract-gold.jsonl  # 32 条抽取回放夹具：model_out + expect（录制样本，脱敏）
   run.ts              # 跑分 + 自检 + 基线门禁（--extract 走抽取回放）
@@ -21,10 +21,10 @@ benchmarks/
 | Recall@3 | 只在有 `gold` 的题上算：top3 命中的 gold 条数 / gold 总条数，再对题取宏平均（0–1） |
 | Recall@5 | 同上，取 top5；与 Recall@3 由同一次 `rankRecall(..., k=5)` 的前缀得出 |
 | MRR@3 | 只在有 `gold` 的题上算：第一个命中 gold 的名次 `r` 记 `1/r`（r≤3），前 3 名都不命中记 0，再取宏平均 |
-| 拒答准确率 | 只算 `absent` 类（`gold=[]`）：返回空数组才算对，非空即错；`正确数 / absent 题数`。门禁按「不低于基线 −5pp」比较（见门禁语义） |
+| 拒答准确率 | 只算 `absent` 类（`gold=[]`）：返回空数组才算对，非空即错；`正确数 / absent 题数`（absent 题回答非空即判失败；分母 = absent 题数，当前 20 题）。门禁按「不低于基线 −5pp」比较（见门禁语义） |
 | 检索耗时 p50/p95 | 每题「scope 过滤 + `rankRecall(q, corpus, undefined, 5)`」的墙钟耗时，最近秩百分位 |
 | 读盘字节 | 评估阶段前后 `/proc/self/io` 的 `rchar` 差；含 `buildBrief` 读 profile/todo 的开销（`rankRecall` 本身不读盘）；非 Linux 打印 `n/a` 不报错 |
-| 注入字符 | 每题 `buildBrief(undefined, q).length`，输出总和与均值（均值为总长 / 56） |
+| 注入字符 | 每题 `buildBrief(undefined, q).length`，输出总和与均值（均值为总长 / 70） |
 
 召回状态口径沿用 `RECALL_STATUS`（`confirmed` / `explicit` / `event`），与线上召回一致。
 `scope` 用假 cwd `/bench/<token>` 走 `inScope`：`global` 条目在任何 scope 下都可见，与线上行为一致；`scope=null` 表示不限定（全库）。
@@ -46,6 +46,8 @@ benchmarks/
 2. **expired / 删除且无 active 后继 → 整题退役**：把原行移入 `questions-retired.jsonl`（原样保留并追加 `retired_at`、`retire_reason`），不要留在 `questions.jsonl`。
    **不得**让 `gold` 指向死条目：死 `gold` 永远不可能命中，基线会永久背负一笔虚假退化。
 3. **题集增删必须重跑基准**：跑一次 `bun benchmarks/run.ts`（必要时 `bun benchmarks/run.ts --update-baseline`），并在 PR / commit 说明里记下 Recall@3 变化。
+4. **id 单调递增且不回收**：退役题进 `questions-retired.jsonl`，原 id 永久留空号（如 `q026`/`q032`/`q033`）；
+   不重编号、不复用，新增题一律取 `max(id)+1` 起顺延。`loadQuestions` 对重复 id 直接报错，是这条规则的技术兜底。
 
 ## 门禁语义
 
@@ -67,7 +69,7 @@ benchmarks/
 
 - `Recall@3 ≥ 0.40`
 - `absent 判空率 ≥ baseline.refusal_accuracy − 5pp`（无基线时 `≥ 0.50`，行内打印实际门槛）
-- `56 题全部跑完无异常`
+- `70 题全部跑完无异常`
 
 ## 复现
 
@@ -106,11 +108,11 @@ Bun 会在进程启动时缓存 `os.homedir()`，只改 `process.env.HOME` 不�
 | 拒答行为是否变差 | `自检` 的拒答门槛行（`≥基线 −5pp` 与实际值）+ `拒答准确率` 行 + `absent 未判空（诊断）` 列出的题号与误召回 id |
 | 注入成本是否膨胀 | `注入字符` 行的「总 / 均」；均值进 baseline，可直接跨版本对比 |
 | 检索是否变慢 / 读盘是否变多 | `检索耗时 p50/p95` 行 + `读盘字节` 行 |
-| 本次结果是否可信 | `自检` 段三条 PASS/FAIL（Recall 下限、拒答下限、56 题跑完无异常） |
+| 本次结果是否可信 | `自检` 段三条 PASS/FAIL（Recall 下限、拒答下限、70 题跑完无异常） |
 
 ## 人工抽检校准（20 条）
 
-自动指标只认 id 命中，不判答案是否切题。发布前从 56 题里固定抽 20 条（建议每 3 题取 1 条，覆盖六类），
+自动指标只认 id 命中，不判答案是否切题。发布前从 70 题里固定抽 20 条（建议每 3 题取 1 条，覆盖六类），
 逐条看 top3 的 `subject` 是否真能回答 `q`：明显不切题的命中在 `questions.jsonl` 里修正 `gold` 并记 issue。
 抽检结论不回写 `baseline.json`，只改题集——题集变更后必须重跑 `--update-baseline`。
 
