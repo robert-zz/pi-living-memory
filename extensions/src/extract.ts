@@ -170,6 +170,7 @@ export function extractionSystemPrompt(existing: string): string {
     "禁入：凭证密钥、未证实敏感推断（健康/政治/财务/性取向）、一时状态、可被日志替代的完整记录、超出任务需要的他人隐私。另禁入：①记忆系统自身的状态/条目推断（自我指涉：面板/库/抽取器的状态一律不当候选）②会话过程性事项（提案、待办、瞬时 git 或仓库状态）——已明确拍板的决策除外 ③**工程实现本身**：把「我们实现了 X / 修了 Y / 加了某索引·缓存·动作·阈值 / 改了某函数行为」记为 decision 或 correction 也属自指污染，这类内容归 summary.md（summary_add），抽取器必须跳过；只有「用户对系统提出的要求或偏好」才可抽 close 到 preference/constraint。",
     existing ? `已知活动条目（勿重复抽取；仅当对话明确纠正既有事实时抽 correction）：\n${existing}` : "当前无既有条目。",
     '每项的 quote 必须是本轮**用户消息里的逐字子串**（至少 6 字），用于溯源；禁止用助手回复、工具输出或任务书里的句子充数——找不到用户原话就不要输出该候选。',
+    '[user] 段落是唯一事实来源：subject 与 text 只能据此；[assistant] 段落仅供理解上下文（用户只回「按推荐」时靠它判断指代），其陈述不得写成事实，也不得作 quote 来源。',
     '只输出 JSON 数组（无任何其它文字），每项 {"kind":"preference|constraint|commitment|relation|correction|decision|outcome","subject":"说谁/什么","text":"1-3 句事实","quote":"用户原话逐字摘录","confidence":0-1}。最多 3 项；无可抽取内容输出 []。',
   ].join("\n");
 }

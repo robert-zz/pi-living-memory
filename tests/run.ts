@@ -68,6 +68,8 @@ const homePathExempt = normalize([{ kind: "preference", subject: "我 不想把 
 const normalSubject = normalize([{ kind: "preference", subject: "用户英语能力", text: "能读英文文档", confidence: 0.9 }]);
 const projectDetailUsersPath = normalize([{ kind: "outcome", subject: "/Users/keqi/projects/demo 的部署", text: "部署到测试机", confidence: 0.9 }]);
 const projectDetailWindowsPath = normalize([{ kind: "outcome", subject: "C:\\work\\vault 的构建脚本", text: "构建走脚本", confidence: 0.9 }]);
+const emptySystemPrompt = extractModule.extractionSystemPrompt("");
+const existingSystemPrompt = extractModule.extractionSystemPrompt("既有条目：用户英语能力");
 
 const pureChecks = [
   {
@@ -130,6 +132,16 @@ const pureChecks = [
     name: "C:\\ 盘绝对路径 → skipped(project-detail)",
     ok: projectDetailWindowsPath.candidates.length === 0 && projectDetailWindowsPath.skipped[0]?.reason === "project-detail",
     detail: JSON.stringify(projectDetailWindowsPath),
+  },
+  {
+    name: "抽取 prompt 声明 [assistant] 仅作上下文",
+    ok: emptySystemPrompt.includes("[assistant]") && emptySystemPrompt.includes("唯一事实来源"),
+    detail: emptySystemPrompt,
+  },
+  {
+    name: "抽取 prompt 保留 existing 条目段落",
+    ok: existingSystemPrompt.includes("既有条目：用户英语能力"),
+    detail: existingSystemPrompt,
   },
 ];
 if (originalHome === undefined) delete process.env.HOME;
