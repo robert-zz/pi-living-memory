@@ -122,6 +122,26 @@ Bun 会在进程启动时缓存 `os.homedir()`，只改 `process.env.HOME` 不�
 - 不调整召回打分/DF 门槛：`absent` 误召回只作诊断输出（`absent 未判空`），要改算法请走独立提案。
 - `questions.jsonl` 的 `q` / `gold` 只由人工维护；runner 只校验结构（cat 合法、absent 的 gold 必空、id 不重复）。
 
+## 已知限制：过度召回（2026-12-01 调查，结论不修改）
+
+**结论：保留 `idf ≥ 3.5` 的单 ASCII 词例外，不改召回打分逻辑。** 口径为 70 题（absent 20）、`entry_count` 246，与 `benchmarks/baseline.json` 一致。
+
+- 单 token 例外 3 道（`extensions/src/recall.ts:19`「单个 ASCII 词 idf ≥ 3.5 即放行」）：`q056`（google）、`q062`（fiverr）、`q069`（cloudflare）。
+- 通用中文 bigram 3 道：`q054`（什么/第二）、`q058`（上架/状态）、`q063`（业者/者的）；与单 token 例外无关。
+
+`sidecar`（q016 真命中，原 rank 2）、`google`（q056 假阳性）、`cloudflare`（q069 假阳性）三词的 idf **完全相同 = 5.1039**（df=1、N=246），不存在能把真命中与假阳性分开的 idf 分割点。
+
+| 档 | 改动 | Recall@3 | Recall@5 | 拒答准确率 | 消掉误召回 | 代价 |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 | 删除单 token 例外 | 0.8800→0.8600（-2.00pp） | 0.9300→0.8900 | 0.7000→0.8500 | 3/6：q056、q062、q069 | 丢 q016（top-2）与 q050（top-5） |
+| S2≥5.0 | 例外门槛提到 idf≥5.0 | 0.8800（不变） | 未记录 | 0.7500 | 1/6：q062 | 裕度仅 0.1039（三词 idf 均为 5.1039） |
+| S2≥6.0 | 门槛提到 idf≥6.0（8.0 同） | 退化成 S1 | 退化成 S1 | 退化成 S1 | 退化成 S1 | 无额外收益 |
+| S3 | 单 ASCII 词须出现在 subject/title | 空操作 | 空操作 | 空操作 | 0 | 见下 |
+
+S3 空操作：`extensions/src/manifest.ts:131` 的索引词元即 `tokensOf(subject + " " + title)`，单 ASCII 词能命中索引就已出现在 subject/title，条件恒真。
+
+若今后引入语义检索或查询侧实体抽取，本节结论需重新评估。
+
 ## 抽取决策回放（--extract，报告型，不进发布门禁）
 
 只跑三段纯函数：`parseExtractionOutput` → `normalizeExtractionItems` → `decideExtractionBatch`；
