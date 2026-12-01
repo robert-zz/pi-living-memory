@@ -72,6 +72,7 @@ type Metrics = {
 type Baseline = {
   generated_at: string;
   git_head: string;
+  /** Recall 候选条目数（status ∈ RECALL_STATUS 的索引行），不是 index 全行 */
   entry_count: number;
   question_count: number;
   recall_at_3: number;
@@ -224,13 +225,18 @@ function fmt(n: number): string {
   return n.toFixed(4);
 }
 
-function printReport(m: Metrics, ctx: { origin: string; entryCount: number; rcharBytes: number | null }) {
+function printReport(
+  m: Metrics,
+  ctx: { origin: string; indexCount: number; liveCount: number; candidateCount: number; rcharBytes: number | null },
+) {
   const p50 = percentile(m.latencyMs, 0.5);
   const p95 = percentile(m.latencyMs, 0.95);
   const charsTotal = m.briefChars.reduce((s, n) => s + n, 0);
   const charsMean = m.questions ? charsTotal / m.questions : 0;
   console.log("\n=== pi-living-memory 召回基准 ===");
-  console.log(`记忆库：${ctx.origin}（快照条目 ${ctx.entryCount}） · 题目 ${m.questions} · 有 gold ${m.goldQuestions} · absent ${m.absentQuestions}`);
+  console.log(
+    `记忆库：${ctx.origin}（index ${ctx.indexCount} / 非 superseded ${ctx.liveCount} / 候选 ${ctx.candidateCount}） · 题目 ${m.questions} · 有 gold ${m.goldQuestions} · absent ${m.absentQuestions}`,
+  );
   console.log("");
   console.log("指标");
   console.log(`  Recall@3        ${fmt(m.recall3)}（${m.goldQuestions} 题宏平均）`);
@@ -759,6 +765,9 @@ async function main() {
     ]);
 
     const rows: EntryIndex[] = entryStore.list();
+    const indexCount = rows.length;
+    const liveCount = rows.filter((r) => r.meta.status !== "superseded").length;
+    const candidateCount = rows.filter((r) => RECALL_STATUS.has(r.meta.status ?? "")).length;
     const byCat: Record<string, CatStat> = {};
     for (const c of CATS) byCat[c] = { n: 0, recall3: 0, recall5: 0, mrr3: 0, absent: 0, refused: 0 };
     let goldQuestions = 0;
@@ -840,7 +849,7 @@ async function main() {
       baseline = readBaseline(baselineFile);
     }
 
-    printReport(m, { origin, entryCount: rows.length, rcharBytes });
+    printReport(m, { origin, indexCount, liveCount, candidateCount, rcharBytes });
     const selfOk = printSelfCheck(m, baseline);
 
     let gateOk = true;
@@ -852,7 +861,7 @@ async function main() {
         const baseline: Baseline = {
           generated_at: new Date().toISOString(),
           git_head: gitHead(),
-          entry_count: rows.length,
+          entry_count: candidateCount,
           question_count: questions.length,
           recall_at_3: m.recall3,
           recall_at_5: m.recall5,
@@ -861,7 +870,7 @@ async function main() {
           brief_chars_mean: m.briefChars.reduce((s, n) => s + n, 0) / Math.max(1, questions.length),
         };
         fs.writeFileSync(BASELINE_FILE, `${JSON.stringify(baseline, null, 2)}\n`);
-        console.log(`\n=== 基线门禁 ===\n已写入 ${BASELINE_FILE}（HEAD ${baseline.git_head} · ${baseline.entry_count} 条 · Recall@3 ${fmt(baseline.recall_at_3)}）`);
+        console.log(`\n=== 基线门禁 ===\n已写入 ${BASELINE_FILE}（HEAD ${baseline.git_head} · 候选 ${baseline.entry_count} 条 · Recall@3 ${fmt(baseline.recall_at_3)}）`);
       }
     } else {
       console.log("\n=== 基线门禁 ===");
@@ -870,7 +879,7 @@ async function main() {
       } else {
         const gate = refusalGate(baseline);
         console.log(
-          `baseline：${baseline.generated_at || "(无时间)"} · HEAD ${baseline.git_head} · ${baseline.entry_count} 条 · Recall@3 ${fmt(baseline.recall_at_3)} · 文件 ${baselineFile === BASELINE_FILE ? path.relative(ROOT, BASELINE_FILE) : baselineFile}`,
+          `baseline：${baseline.generated_at || "(无时间)"} · HEAD ${baseline.git_head} · 候选 ${baseline.entry_count} 条 · Recall@3 ${fmt(baseline.recall_at_3)} · 文件 ${baselineFile === BASELINE_FILE ? path.relative(ROOT, BASELINE_FILE) : baselineFile}`,
         );
         console.log(`拒答门槛 ${gate.label}：实际 ${fmt(m.refusal)} → ${refusalPass(m, gate) ? "PASS" : "FAIL（自检已判）"}`);
         if (baseline.recall_at_3 <= 0) {

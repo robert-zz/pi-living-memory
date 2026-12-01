@@ -1,12 +1,13 @@
 # 基准（召回 + 抽取回放）
 
 回答「这次改动有没有把真实提问的检索变差」——只评检索，不做全自动答案判定。
-59 条真实提问的 `gold` 是期望命中的条目 id；答案对不对由人工抽检校准（见文末）。
+56 条真实提问的 `gold` 是期望命中的条目 id；答案对不对由人工抽检校准（见文末）。
 另含 `--extract` 抽取决策回放：只测「解析 → 归一 → 冲突/配额」这层，不联网、报告型、不进发布门禁（见文末）。
 
 ```
 benchmarks/
-  questions.jsonl     # 59 题：{id, q, cat, scope, gold}；gold=[] 表示 absent（库里没有）
+  questions.jsonl     # 56 题：{id, q, cat, scope, gold}；gold=[] 表示 absent（库里没有）
+  questions-retired.jsonl  # 3 题：退役金标原行 + retired_at / retire_reason
   extract-gold.jsonl  # 32 条抽取回放夹具：model_out + expect（录制样本，脱敏）
   run.ts              # 跑分 + 自检 + 基线门禁（--extract 走抽取回放）
   baseline.json       # 发布门禁基线（--update-baseline 生成）
@@ -23,7 +24,7 @@ benchmarks/
 | 拒答准确率 | 只算 `absent` 类（`gold=[]`）：返回空数组才算对，非空即错；`正确数 / absent 题数`。门禁按「不低于基线 −5pp」比较（见门禁语义） |
 | 检索耗时 p50/p95 | 每题「scope 过滤 + `rankRecall(q, corpus, undefined, 5)`」的墙钟耗时，最近秩百分位 |
 | 读盘字节 | 评估阶段前后 `/proc/self/io` 的 `rchar` 差；含 `buildBrief` 读 profile/todo 的开销（`rankRecall` 本身不读盘）；非 Linux 打印 `n/a` 不报错 |
-| 注入字符 | 每题 `buildBrief(undefined, q).length`，输出总和与均值（均值为总长 / 59） |
+| 注入字符 | 每题 `buildBrief(undefined, q).length`，输出总和与均值（均值为总长 / 56） |
 
 召回状态口径沿用 `RECALL_STATUS`（`confirmed` / `explicit` / `event`），与线上召回一致。
 `scope` 用假 cwd `/bench/<token>` 走 `inScope`：`global` 条目在任何 scope 下都可见，与线上行为一致；`scope=null` 表示不限定（全库）。
@@ -39,6 +40,13 @@ benchmarks/
 | `scope` | 只在某个 project/workspace 下成立的事实（考察 scope 过滤） |
 | `absent` | 库里没有的答案（考察拒答，`gold=[]`） |
 
+## 金标维护规则
+
+1. **superseded → 跟随重指**：`gold` 指向的条目若已 `superseded`，沿 `superseded_by` 链找到 active 后继，把 `gold` 改成后继 id。
+2. **expired / 删除且无 active 后继 → 整题退役**：把原行移入 `questions-retired.jsonl`（原样保留并追加 `retired_at`、`retire_reason`），不要留在 `questions.jsonl`。
+   **不得**让 `gold` 指向死条目：死 `gold` 永远不可能命中，基线会永久背负一笔虚假退化。
+3. **题集增删必须重跑基准**：跑一次 `bun benchmarks/run.ts`（必要时 `bun benchmarks/run.ts --update-baseline`），并在 PR / commit 说明里记下 Recall@3 变化。
+
 ## 门禁语义
 
 - 默认运行读 `benchmarks/baseline.json`，比较**整体 Recall@3**：
@@ -53,13 +61,13 @@ benchmarks/
 - `baseline.json` 存在但无法解析 / 缺 `recall_at_3` → 直接报错退出 1，不静默放行。
 - 更新基线：`bun benchmarks/run.ts --update-baseline`（自检 FAIL 时不写，避免把退化固化）。
 
-基线同时记录 `generated_at`、`git_head`、`entry_count`（索引行总数）、`question_count`，用来判断基线与本次是否同一库规模；rebase / 大量新增条目后应重新生成。
+基线同时记录 `generated_at`、`git_head`、`entry_count`（Recall 候选条目数，即 status ∈ `RECALL_STATUS` 的索引行；不含 superseded 与 inference）、`question_count`，用来判断基线与本次是否同一库规模；报告首行同时打印 `index` 全行 / 非 superseded / 候选三层规模。rebase / 大量新增条目后应重新生成。
 
 ## 自检（内置，任一 FAIL 退出码 1）
 
 - `Recall@3 ≥ 0.40`
 - `absent 判空率 ≥ baseline.refusal_accuracy − 5pp`（无基线时 `≥ 0.50`，行内打印实际门槛）
-- `59 题全部跑完无异常`
+- `56 题全部跑完无异常`
 
 ## 复现
 
@@ -98,11 +106,11 @@ Bun 会在进程启动时缓存 `os.homedir()`，只改 `process.env.HOME` 不�
 | 拒答行为是否变差 | `自检` 的拒答门槛行（`≥基线 −5pp` 与实际值）+ `拒答准确率` 行 + `absent 未判空（诊断）` 列出的题号与误召回 id |
 | 注入成本是否膨胀 | `注入字符` 行的「总 / 均」；均值进 baseline，可直接跨版本对比 |
 | 检索是否变慢 / 读盘是否变多 | `检索耗时 p50/p95` 行 + `读盘字节` 行 |
-| 本次结果是否可信 | `自检` 段三条 PASS/FAIL（Recall 下限、拒答下限、59 题跑完无异常） |
+| 本次结果是否可信 | `自检` 段三条 PASS/FAIL（Recall 下限、拒答下限、56 题跑完无异常） |
 
 ## 人工抽检校准（20 条）
 
-自动指标只认 id 命中，不判答案是否切题。发布前从 59 题里固定抽 20 条（建议每 3 题取 1 条，覆盖六类），
+自动指标只认 id 命中，不判答案是否切题。发布前从 56 题里固定抽 20 条（建议每 3 题取 1 条，覆盖六类），
 逐条看 top3 的 `subject` 是否真能回答 `q`：明显不切题的命中在 `questions.jsonl` 里修正 `gold` 并记 issue。
 抽检结论不回写 `baseline.json`，只改题集——题集变更后必须重跑 `--update-baseline`。
 
