@@ -23,6 +23,16 @@ const PLUGIN_INTERNAL =
   /(living[-_ ]?(?:memor|记忆)|pi-memory|index\.json|summary-index|todo-index|summary\.(?:md|索引)|todo(?:\.md|-archive|-index| 分家)|routing|source=(?:todo|summary|entries|archive|all)|brief|简报|面板|抽取器|派生索引|记忆)/i;
 /** subject 是否在讲插件自身（「用户/我」开头的偏好类不算） */
 export const isPluginInternal = (subject: string) => PLUGIN_INTERNAL.test(subject) && !/^(用户|我)/.test(subject);
+/** 绝对路径（文本任意位置出现即算） */
+const PROJECT_PATH_RE = /(?:\/work\/|\/home\/|\/tmp\/|\/Users\/|~\/|[A-Za-z]:\\)/;
+/** 条目 id（如 20261124-142531-c545）：前后不能粘着更大的十六进制/数字串 */
+const ENTRY_ID_RE = /(?:^|[^0-9a-f])\d{8}-\d{6}-[0-9a-f]{4}(?![0-9a-f])/i;
+/** 40 位十六进制 commit hash：同样要求前后不是更大的十六进制串 */
+const COMMIT_HASH_RE = /(?:^|[^0-9a-f])[0-9a-f]{40}(?![0-9a-f])/i;
+/** 工程实况（路径 / 条目 id / hash）归 summary.md，不立个人记忆条目；调用方记 reason=project-detail */
+const PROJECT_DETAIL_RES: RegExp[] = [PROJECT_PATH_RE, ENTRY_ID_RE, COMMIT_HASH_RE];
+/** text 是否含具体工程实况；「用户/我」开头的偏好类豁免由调用方处理（判 body 时按 subject 豁免） */
+export const isProjectDetail = (text: string) => PROJECT_DETAIL_RES.some((re) => re.test(text));
 const PROCEDURAL_MARK = /(待用户回答|待用户批准|待批准|待用户确认后执行|待你确认后执行|调试结论|git 提交号|commit [0-9a-f]{6,})/i;
 
 function autoTriageEnabled(): boolean {

@@ -12,7 +12,7 @@ import { clock, logger, refreshConfig } from "./config";
 import { KINDS, type Meta } from "./manifest";
 import { ACTIVITY, EXTRACT_FAIL_FILE, EXTRACT_GATE_FILE, ensureDirs, isPaused, newId, withFileLockSync, writeAtomic } from "./paths";
 import { entryStore } from "./stores/entry-store";
-import { AUTO_FACT_CONF, appendEvidence, autoFactable, autoTriage, isPluginInternal, today } from "./ops";
+import { AUTO_FACT_CONF, appendEvidence, autoFactable, autoTriage, isPluginInternal, isProjectDetail, today } from "./ops";
 import { brief } from "./brief";
 import { textOf } from "./text";
 
@@ -201,8 +201,8 @@ export function parseExtractionOutput(out: string): ParsedExtraction {
 
 /** quote=模型给出的用户原话逐字引文（L0 溯源闸用；缺失/对不上用户轮次 → unverified） */
 export type ExtractionCandidate = { kind: string; subject: string; body: string; confidence: number; quote?: string };
-/** 批内被弃的原因：kind/subject/body=字段不过闸，self-ref=讲插件自身，duplicate=同批完全重复（只留首条） */
-export type ExtractionSkipReason = "kind" | "subject" | "body" | "self-ref" | "duplicate";
+/** 批内被弃的原因：kind/subject/body=字段不过闸，self-ref=讲插件自身，project-detail=具体工程实况（路径/条目 id/hash），duplicate=同批完全重复（只留首条） */
+export type ExtractionSkipReason = "kind" | "subject" | "body" | "self-ref" | "project-detail" | "duplicate";
 export type NormalizedExtraction = {
   candidates: ExtractionCandidate[];
   skipped: Array<{ reason: ExtractionSkipReason; kind: string; subject: string }>;
@@ -238,6 +238,12 @@ export function normalizeExtractionItems(value: unknown): NormalizedExtraction {
     // 自指过滤：讲插件自身实现/参数的候选不立条目（归 summary），避免「开发过程」污染个人记忆层
     if (isPluginInternal(subject)) {
       skipped.push({ reason: "self-ref", kind, subject });
+      continue;
+    }
+    // 工程实况（仓库绝对路径 / 条目 id / 40 位 hash）归 summary，不立个人记忆条目；
+    // 「用户/我」开头的偏好类豁免，避免误杀「用户要求不要动 /work/vault」这类真偏好
+    if (!/^(用户|我)/.test(subject) && (isProjectDetail(subject) || isProjectDetail(body))) {
+      skipped.push({ reason: "project-detail", kind, subject });
       continue;
     }
     if (candidates.some((c) => c.kind === kind && c.subject === subject && c.body === body)) {
@@ -476,8 +482,8 @@ async function runExtraction(text: string, userText: string, ctx: any, reason: s
     logger.debug(`parsed ${Array.isArray(parsed.value) ? parsed.value.length : "non-array"} items`);
     const { candidates, skipped } = normalizeExtractionItems(parsed.value);
     for (const s of skipped)
-      if (s.reason === "self-ref")
-        logger.activity(`auto-extract skipped self-ref kind=${s.kind} subject=${s.subject} (${reason})`);
+      if (s.reason === "self-ref" || s.reason === "project-detail")
+        logger.activity(`auto-extract skipped ${s.reason} kind=${s.kind} subject=${s.subject} (${reason})`);
     const mode: ExtractionGateMode = refreshConfig().extractGate ? "enforce" : "shadow";
     const { accepted, gated } = applyExtractionGate(candidates, userText, mode);
     recordExtractionGates(gated, reason, mode);

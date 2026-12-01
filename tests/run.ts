@@ -49,6 +49,26 @@ const pureHome = fs.mkdtempSync(path.join(os.tmpdir(), "lmtest-pure-"));
 process.env.HOME = pureHome;
 const extractModule = (await import(pathToFileURL(path.join(path.dirname(SELF), "under-test/src/extract.ts")).href)) as typeof import("../extensions/src/extract.ts");
 const pkgVersion = (JSON.parse(fs.readFileSync(path.join(path.dirname(SELF), "..", "package.json"), "utf8")) as { version: string }).version;
+const normalize = (items: unknown) => extractModule.normalizeExtractionItems(items);
+const projectDetailPath = normalize([
+  { kind: "outcome", subject: "/work/projects/acme/web 的 pnpm 用法", text: "从仓库根跑 pnpm test", confidence: 0.9 },
+]);
+const projectDetailEntryId = normalize([{ kind: "outcome", subject: "20261124-142531-c545", text: "按条目 id 定位记录", confidence: 0.9 }]);
+const projectDetailHash = normalize([
+  { kind: "outcome", subject: "发布记录", text: "已提交 81e98235760b17b913c7a2d8b3a970b52778e4f0", confidence: 0.9 },
+]);
+const projectDetailOverlap = normalize([{ kind: "outcome", subject: "20261124-142531-c545 这条记忆", text: "自指优先", confidence: 0.9 }]);
+const projectDetailPathPluginWord = normalize([
+  { kind: "outcome", subject: "/work/projects/pi-extensions/pi-living-memory 的 pnpm 用法", text: "插件名同时命中", confidence: 0.9 },
+]);
+const userPathExempt = normalize([
+  { kind: "preference", subject: "用户 要求不要在 /work/vault 里 git add -A", text: "vault 中禁用 git add -A", confidence: 0.9 },
+]);
+const homePathExempt = normalize([{ kind: "preference", subject: "我 不想把 ~/notes 同步进仓库", text: "笔记只留本地", confidence: 0.9 }]);
+const normalSubject = normalize([{ kind: "preference", subject: "用户英语能力", text: "能读英文文档", confidence: 0.9 }]);
+const projectDetailUsersPath = normalize([{ kind: "outcome", subject: "/Users/keqi/projects/demo 的部署", text: "部署到测试机", confidence: 0.9 }]);
+const projectDetailWindowsPath = normalize([{ kind: "outcome", subject: "C:\\work\\vault 的构建脚本", text: "构建走脚本", confidence: 0.9 }]);
+
 const pureChecks = [
   {
     name: "gateActivityLine enforce 精确输出",
@@ -61,6 +81,56 @@ const pureChecks = [
     detail: extractModule.gateActivityLine("shadow", 0, 0, "manual"),
   },
   { name: "PLUGIN_VERSION 与 package.json 一致", ok: PLUGIN_VERSION === pkgVersion, detail: `${PLUGIN_VERSION} / ${pkgVersion}` },
+  {
+    name: "subject 含仓库绝对路径 → skipped(project-detail)",
+    ok: projectDetailPath.candidates.length === 0 && projectDetailPath.skipped[0]?.reason === "project-detail",
+    detail: JSON.stringify(projectDetailPath),
+  },
+  {
+    name: "subject 含条目 id → skipped(project-detail)",
+    ok: projectDetailEntryId.candidates.length === 0 && projectDetailEntryId.skipped[0]?.reason === "project-detail",
+    detail: JSON.stringify(projectDetailEntryId),
+  },
+  {
+    name: "正文含 40 位 commit hash → skipped(project-detail)",
+    ok: projectDetailHash.candidates.length === 0 && projectDetailHash.skipped[0]?.reason === "project-detail",
+    detail: JSON.stringify(projectDetailHash),
+  },
+  {
+    name: "「用户」开头的路径偏好豁免 → 保留候选",
+    ok: userPathExempt.candidates.length === 1 && userPathExempt.skipped.length === 0,
+    detail: JSON.stringify(userPathExempt),
+  },
+  {
+    name: "「我」开头的路径偏好豁免 → 保留候选",
+    ok: homePathExempt.candidates.length === 1 && homePathExempt.skipped.length === 0,
+    detail: JSON.stringify(homePathExempt),
+  },
+  {
+    name: "正常 subject → 保留且无 project-detail",
+    ok: normalSubject.candidates.length === 1 && !normalSubject.skipped.some((x) => x.reason === "project-detail"),
+    detail: JSON.stringify(normalSubject),
+  },
+  {
+    name: "条目 id 与「记忆」同现 → self-ref（保持既有判定顺序）",
+    ok: projectDetailOverlap.candidates.length === 0 && projectDetailOverlap.skipped[0]?.reason === "self-ref",
+    detail: JSON.stringify(projectDetailOverlap),
+  },
+  {
+    name: "路径与插件名同现 → self-ref（project-detail 不抢在 self-ref 前）",
+    ok: projectDetailPathPluginWord.candidates.length === 0 && projectDetailPathPluginWord.skipped[0]?.reason === "self-ref",
+    detail: JSON.stringify(projectDetailPathPluginWord),
+  },
+  {
+    name: "/Users/ 绝对路径 → skipped(project-detail)",
+    ok: projectDetailUsersPath.candidates.length === 0 && projectDetailUsersPath.skipped[0]?.reason === "project-detail",
+    detail: JSON.stringify(projectDetailUsersPath),
+  },
+  {
+    name: "C:\\ 盘绝对路径 → skipped(project-detail)",
+    ok: projectDetailWindowsPath.candidates.length === 0 && projectDetailWindowsPath.skipped[0]?.reason === "project-detail",
+    detail: JSON.stringify(projectDetailWindowsPath),
+  },
 ];
 if (originalHome === undefined) delete process.env.HOME;
 else process.env.HOME = originalHome;
@@ -69,7 +139,7 @@ total += pureChecks.length;
 const pureBad = pureChecks.filter((c) => !c.ok);
 failed += pureBad.length;
 if (pureBad.length) failures.push(`pure: ${pureBad.map((b) => b.name).join(", ")}`);
-console.log(`\n${pureBad.length ? "✗" : "✓"} pure  (版本常量 / 闸计数行纯函数)  0ms`);
+console.log(`\n${pureBad.length ? "✗" : "✓"} pure  (版本常量 / 闸计数行 / 抽取归一纯函数)  0ms`);
 for (const c of pureChecks) console.log(`${c.ok ? "  ✓" : "  ✗"} ${c.name}${c.detail ? ` — ${c.detail}` : ""}`);
 
 for (const c of selected) {
