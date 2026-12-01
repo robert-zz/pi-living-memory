@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.1] - 2026-12-01
+
+发布卫生与抽取精度：加载与闸计数可审计，工程实况不再落成个人条目，召回基线按新题集重锚。
+
+### Added
+
+- **插件加载留痕**：会话启动时向 `activity.log` 写一行 `loaded version=<版本> reason=<原因> gate=enforce|shadow`，升级后可直接核对在跑的是哪个版本、抽取硬闸处于哪种模式。版本常量收进 `extensions/src/version.ts`，由测试断言与 `package.json` 的 `version` 一致，避免发版漏改。
+- **抽取闸计数每次必落**：每次自动抽取都向 `activity.log` 追加 `auto-extract gates mode=<模式> accepted=N gated=M`，零拦截也记一行，补上「跑了但没拦」的观测缺口。
+- **基准回放新增闸后口径**：`benchmarks/run.ts --extract` 在原有「归一 → 决策」回放（路径 A，金标判定不变）之外，增加过 `applyExtractionGate` 的闸后回放（路径 B）：报告闸前候选数、被闸数及 `unverified` / `noise` 构成、闸后 accepted，以及逐案「本会 create、被闸拦下」的差异。仍为报告型指标，不进发布门禁。
+
+### Changed
+
+- **工程实况候选不再立个人记忆条目**：subject 或正文含仓库绝对路径（如 `/work/`、`/home/`、`~/`）、条目 id（`YYYYMMDD-HHMMSS-xxxx`）或 40 位 commit hash 的抽取候选，按 `project-detail` 跳过并在 `activity.log` 留痕；这类内容归 `summary.md`。以 `用户` / `我` 开头的偏好类豁免（避免误杀「用户要求不要动 /work/vault」这类真偏好）。
+- **抽取提示词明确 `[user]` 是唯一事实来源**：`[assistant]` 段落只用于理解上下文（例如用户只回「按推荐」时判断指代），其陈述不得写成事实，也不得作为 `quote` 来源。助手自己说的话不会再被记成用户事实。
+- **召回基线重锚**：题集 70 题（absent 20），`entry_count` 改记 Recall 候选数（246，不再是索引全行），`refusal_accuracy 0.7000`、`recall@3 0.8800`、`recall@5 0.9300`（`git_head=f1e2659`）；发布门禁按新基线比较。
+
+### Documentation
+
+- **基准维护规则与已知限制**：`benchmarks/README.md` 补金标题维护规则——题集 id 单调递增且不回收，退役题移入 `questions-retired.jsonl`、原 id 永久留空，新增题从 `max(id)+1` 起顺延；并新增「已知限制：过度召回（2026-12-01 调查，结论不修改）」，记录保留单 ASCII 词 `idf ≥ 3.5` 例外的原因、6 道误召回题与各候选改动的指标代价，明确本轮不改召回打分。
+
 ## [0.3.0] - 2026-11-26
 
 抽取硬闸：默认拦下无源候选（手工 `remember` 与既有条目不受影响）。
