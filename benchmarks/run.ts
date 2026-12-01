@@ -20,7 +20,15 @@ import * as path from "node:path";
 import { performance } from "node:perf_hooks";
 
 import type { EntryIndex } from "../extensions/src/manifest";
-import type { ExtractionCandidate, ExtractionDecision, NormalizedExtraction, ParsedExtraction } from "../extensions/src/extract";
+import type {
+  ExtractionCandidate,
+  ExtractionDecision,
+  ExtractionGateMode,
+  ExtractionGateReason,
+  ExtractionGateResult,
+  NormalizedExtraction,
+  ParsedExtraction,
+} from "../extensions/src/extract";
 
 /** 用 CJS 引用拿 node:os：静态 import 会把命名空间缓存住，homedir 补丁就传不进 paths.ts */
 const nodeOs = createRequire(import.meta.url)("node:os") as { homedir: () => string; tmpdir: () => string };
@@ -344,6 +352,23 @@ type ExtractGoldCase = {
   };
 };
 
+/** 路径 B 的闸后口径：candidatesBefore 是 normalize 后进入闸的候选数（≠ 模型原始条目数） */
+type ExtractGateStats = {
+  candidatesBefore: number;
+  accepted: number;
+  gated: number;
+  gatedReasons: Record<ExtractionGateReason, number>;
+};
+
+/** 只收录被闸用例：droppedAccepted 是路径 A 本会 create、但因闸被拦下的候选 */
+type ExtractGateDelta = {
+  id: string;
+  gatedReasons: ExtractionGateReason[];
+  droppedAccepted: Array<{ kind: string; subject: string }>;
+  keptAcceptedBefore: number;
+  keptAcceptedAfter: number;
+};
+
 type ExtractObserved = {
   accepted: Array<{ kind: string; subject: string }>;
   counts: { self_ref: number; duplicate: number; invalid: number };
@@ -355,12 +380,14 @@ type ExtractObserved = {
   parseCode: "empty-response" | "no-json" | "parse-failed" | null;
   skipped: Array<{ reason: string; kind: string; subject: string }>;
   decisions: Array<{ kind: string; subject: string; verdict: "create" | "conflict" }>;
+  afterGate: ExtractGateStats;
 };
 
-/** 回放只依赖这三条纯函数；类型从 extract.ts 取，避免把函数签名抄成 Function */
+/** 回放依赖四条纯函数；类型从 extract.ts 取，避免把函数签名抄成 Function */
 type ExtractPure = {
   parseExtractionOutput(out: string): ParsedExtraction;
   normalizeExtractionItems(value: unknown): NormalizedExtraction;
+  applyExtractionGate(candidates: ExtractionCandidate[], userText: string, mode: ExtractionGateMode): ExtractionGateResult;
   decideExtractionBatch(
     candidates: ExtractionCandidate[],
     findConflicting: (kind: string, subject: string, body: string) => boolean,
@@ -372,6 +399,7 @@ type ExtractCaseResult = {
   observed: ExtractObserved;
   mismatches: string[];
   fieldHits: Record<ExtractField, boolean>;
+  gateDelta: ExtractGateDelta | null;
   elapsedMs: number;
 };
 
@@ -447,7 +475,9 @@ function runExtractCase(
     parseCode: null,
     skipped: [],
     decisions: [],
+    afterGate: { candidatesBefore: 0, accepted: 0, gated: 0, gatedReasons: { unverified: 0, noise: 0 } },
   };
+  let gateDelta: ExtractGateDelta | null = null;
   const parsed = extractMod.parseExtractionOutput(gold.model_out);
   if (!parsed.ok) {
     observed.parseFailed = true;
@@ -461,6 +491,17 @@ function runExtractCase(
       else if (s.reason === "duplicate") observed.counts.duplicate++;
       else observed.counts.invalid++;
     }
+    // 路径 B 的闸在 normalize 之后、decide 之前回放；userText 用金标 text（脱敏用户原话）
+    const gate = extractMod.applyExtractionGate(normalized.candidates, gold.text, "enforce");
+    const gatedReasons: Record<ExtractionGateReason, number> = { unverified: 0, noise: 0 };
+    for (const hit of gate.gated) gatedReasons[hit.reason]++;
+    observed.afterGate = {
+      candidatesBefore: normalized.candidates.length,
+      accepted: gate.accepted.length,
+      gated: gate.gated.length,
+      gatedReasons,
+    };
+    // 路径 A（金标校验的唯一口径）：normalize → decide，不被闸改判
     const decisions = extractMod.decideExtractionBatch(
       normalized.candidates,
       (kind: string, subject: string, body: string) => entryStore.findConflicting(kind, subject, body) !== null,
@@ -474,6 +515,22 @@ function runExtractCase(
       observed.creates++;
       observed.accepted.push({ kind: d.candidate.kind, subject: d.candidate.subject });
       if (autoFactable(d.candidate.kind, d.candidate.confidence, "advice-only")) observed.auto_fact++;
+    }
+    // 路径 B（仅报告）：闸后 accepted 再走 decide，用来量出闸实际改变了哪些 create
+    const afterGateDecisions = extractMod.decideExtractionBatch(
+      gate.accepted,
+      (kind: string, subject: string, body: string) => entryStore.findConflicting(kind, subject, body) !== null,
+    );
+    const keptAcceptedAfter = afterGateDecisions.filter((d) => d.verdict === "create").length;
+    if (gate.gated.length > 0) {
+      const gatedKeys = new Set(gate.gated.map((hit) => acceptedKey(hit.candidate)));
+      gateDelta = {
+        id: gold.id,
+        gatedReasons: gate.gated.map((hit) => hit.reason),
+        droppedAccepted: observed.accepted.filter((p) => gatedKeys.has(acceptedKey(p))),
+        keptAcceptedBefore: observed.accepted.length,
+        keptAcceptedAfter,
+      };
     }
   }
   const elapsedMs = performance.now() - t0;
@@ -493,7 +550,7 @@ function runExtractCase(
   if (!fieldHits.invalid) mismatches.push(`invalid 期望 ${gold.expect.counts.invalid} / 实际 ${observed.counts.invalid}`);
   if (!fieldHits.conflicts) mismatches.push(`conflicts 期望 ${gold.expect.conflicts} / 实际 ${observed.conflicts}`);
   if (!fieldHits.auto_fact) mismatches.push(`auto_fact 期望 ${gold.expect.auto_fact} / 实际 ${observed.auto_fact}`);
-  return { gold, observed, mismatches, fieldHits, elapsedMs };
+  return { gold, observed, mismatches, fieldHits, gateDelta, elapsedMs };
 }
 
 /** 失败时的定位提示：字段 → 哪条纯函数/哪道闸门 */
@@ -547,6 +604,14 @@ function printExtractReport(
   const autoFacts = results.reduce((s, r) => s + r.observed.auto_fact, 0);
   const totalMs = results.reduce((s, r) => s + r.elapsedMs, 0);
   const meanMs = n ? totalMs / n : 0;
+  const gateBefore = results.reduce((s, r) => s + r.observed.afterGate.candidatesBefore, 0);
+  const gateGated = results.reduce((s, r) => s + r.observed.afterGate.gated, 0);
+  const gateUnverified = results.reduce((s, r) => s + r.observed.afterGate.gatedReasons.unverified, 0);
+  const gateNoise = results.reduce((s, r) => s + r.observed.afterGate.gatedReasons.noise, 0);
+  const gateAccepted = results.reduce((s, r) => s + r.observed.afterGate.accepted, 0);
+  const gatedCases = results.filter((r) => r.observed.afterGate.gated > 0);
+  const deltaCases = results.filter((r) => (r.gateDelta?.droppedAccepted.length ?? 0) > 0);
+  const droppedCount = results.reduce((s, r) => s + (r.gateDelta?.droppedAccepted.length ?? 0), 0);
 
   console.log("\n=== pi-living-memory 抽取决策回放 ===");
   console.log(`fixtures：${path.relative(ROOT, EXTRACT_GOLD_FILE)} · ${n} 案（${EXTRACT_FAMILIES.length} 类） · 记忆库：${ctx.origin}（快照条目 ${ctx.entryCount}）`);
@@ -576,6 +641,25 @@ function printExtractReport(
   console.log(
     `\n墙钟参考（非指标）：总 ${totalMs.toFixed(2)} ms / ${n} 案 = ${meanMs.toFixed(3)} ms/案（每次运行会浮动，不参与确定性对比）`,
   );
+
+  console.log("\n=== 闸效果（enforce 回放） ===");
+  console.log(
+    `cases=${n} · 闸前候选 ${gateBefore} · 被闸 ${gateGated}（unverified ${gateUnverified} · noise ${gateNoise}） · 闸后 accepted ${gateAccepted}`,
+  );
+  console.log(`闸改变结果 ${deltaCases.length} 案 · droppedAccepted ${droppedCount} 条（路径 A 本会 create、被闸拦下）`);
+  if (gatedCases.length) {
+    console.log("命中用例（reasons=闸命中构成；keptAccepted 为路径 A → 闸后 accepted 的 create 数）");
+    for (const r of gatedCases) {
+      const d = r.gateDelta!;
+      const reasons = `unverified×${r.observed.afterGate.gatedReasons.unverified} · noise×${r.observed.afterGate.gatedReasons.noise}`;
+      const dropped = d.droppedAccepted.length ? d.droppedAccepted.map(acceptedKey).join("、") : "无";
+      console.log(`  ${r.gold.id}: gated=${r.observed.afterGate.gated} reasons=${reasons} · dropped=${dropped} · keptAccepted ${d.keptAcceptedBefore}→${d.keptAcceptedAfter}`);
+    }
+  } else {
+    console.log("（本轮回放无候选被闸）");
+  }
+  console.log("（闸回放为报告型指标，不进发布门禁；门禁仍只覆盖召回与拒答）");
+  console.log("（注：金标 fixtures 的 model_out 无 quote 字段，enforce 回放必然全 unverified；该段只用于验证闸接线，不代表生产抽取质量）");
 
   const bad = results.filter((r) => r.mismatches.length);
   console.log(`\n逐案失败（${bad.length || "无"}）`);
