@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-01T03:57:28.583Z",
-  "git_head": "da095932650ba2de4add9fd47e5cc4e0a2fa8a49",
+  "generated_at": "2026-12-01T04:06:35.986Z",
+  "git_head": "f1e2659b94214d47de181b4597b27cc1dee3dbe0",
   "entry_count": 246,
-  "question_count": 56,
+  "question_count": 70,
   "recall_at_3": 0.88,
   "recall_at_5": 0.93,
   "mrr_at_3": 0.84,
-  "refusal_accuracy": 0.5,
-  "brief_chars_mean": 1268.0535714285713
+  "refusal_accuracy": 0.7,
+  "brief_chars_mean": 1254.8
 }
