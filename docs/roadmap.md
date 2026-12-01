@@ -1,6 +1,6 @@
 # 演进路线
 
-> 当前版本：**0.2.1（2026-11-19）**。版本号表示规划顺序，不是日期承诺；后续能力以实测收益触发。
+> 当前版本：**0.3.0（2026-11-26）**。版本号表示规划顺序，不是日期承诺；后续能力以实测收益触发。
 
 原则：**先稳住读路径的成本，再度量检索质量，最后按失败类型增加能力**。任何新增能力都必须满足四件事——不涨简报体积、不破坏「派生索引可重建」、不引入自动改写用户事实的路径、不用基础设施代替质量证据。
 
@@ -8,12 +8,12 @@
 flowchart LR
   V010["v0.1.x<br/>核心闭环 · 可用性"] --> V020["v0.2.0–0.2.1<br/>模块化 · BM25 召回 · 已发布"]
   V020 --> V02X["v0.2.x<br/>召回基准 · 工程补齐"]
-  V02X --> V030["v0.3<br/>时间感知 · 分域抽取"]
+  V02X --> V030["v0.3<br/>抽取硬闸 · 召回基准"]
   V030 --> V040["v0.4<br/>按基准选择检索增强"]
   V040 --> V100["v1.0<br/>稳定契约 · 迁移工具"]
 ```
 
-## 当前基线（0.1.0–0.2.1，已完成）
+## 当前基线（0.1.0–0.3.0，已完成）
 
 | 能力 | 状态 |
 |---|---|
@@ -24,14 +24,15 @@ flowchart LR
 | BM25 按本轮提问召回，最多补 3 条，不读正文打分 | ✅ |
 | 跨进程锁 + 原子写 + recovery + activity.log | ✅ |
 | 抽取器、自指/过程性过滤、失败台账、证据累积 | ✅ |
+| 抽取硬闸（引文溯源 + 结构性垃圾；`enforce` / `shadow` 两档） | ✅ `applyExtractionGate` |
 | 高置信与证据驱动自动转正；relation / needs-confirm 永久排除 | ✅ |
 | 模块化拆分，依赖单向无环，模块顶层零 IO | ✅ |
 | npm 发布、GitHub Actions、包内 docs | ✅ |
-| 回归测试 74 用例 / 330 断言 | ✅ |
+| 回归测试 74 用例 / 333 断言 | ✅ |
 
 ## v0.2.x — 召回质量基线与工程补齐
 
-### 1. 真实召回基准（优先）
+### 1. 真实召回基准（已完成）
 
 建立 50–100 个来自真实使用的问题，至少覆盖：
 
@@ -44,7 +45,10 @@ flowchart LR
 
 每次检索改动记录 `Recall@K`、答案正确率、检索耗时、读盘字节数、注入字符/token 数。该基准与行为测试分工：**行为测试证明实现未变，召回基准证明答案找得准。**
 
-**提取质量另建金标准**：从脱敏真实会话整理「应记 / 不应记 / 应 supersede / 应 expire」样本，记录准确率、自指或过程性噪声率、重复率与待确认占比。先将抽取决策整理为**不依赖 pi 事件回调的纯函数**，事件层只负责提供文本与调度；该基准同时服务 v0.3 分域抽取，跨 harness 不是前置目标。
+**落地（已完成）**：`benchmarks/questions.jsonl` 56 题（覆盖上述六类）· `benchmarks/baseline.json` 246 候选 · Recall@3 0.8800 / Recall@5 0.9300 / MRR@3 0.8400；`benchmarks/run.ts` 输出 Recall@K、MRR@3、拒答准确率、检索耗时、读盘字节与注入字符，并以 Recall@3 相对基线退化 ≥5%、拒答相对基线 −5pp 作门禁。
+
+**提取质量另建金标准（已完成）**：从脱敏真实会话整理「应记 / 不应记 / 应 supersede / 应 expire」样本，记录准确率、自指或过程性噪声率、重复率与待确认占比。先将抽取决策整理为**不依赖 pi 事件回调的纯函数**，事件层只负责提供文本与调度；该基准同时服务「按 scope 定制抽取策略」（见「下一版本（未发布）」），跨 harness 不是前置目标。落地：`benchmarks/extract-gold.jsonl` 32 案 + `bun benchmarks/run.ts --extract` 回放（解析 / 归一 / 冲突 / 配额，不联网、报告型、不进发布门禁）。
+
 ### 2. 质量与成本可观测
 
 - `source=extract` 增加「近 30 天抽取 N 条 / 被 confirm M / 被 expire K」的命中率，用于判断抽取提示词是否退化；
@@ -60,9 +64,27 @@ flowchart LR
 
 - **只读 Markdown 导出**：`living_memory_update action=export file=...` 输出 `AGENTS.md` / `CLAUDE.md` 可读的简报或 `MEMORY.md` 风格归档；必须显式选择范围，默认排除 expired / superseded / recovery，不自动覆盖项目文件，导出文件不是第二事实源；
 - **可选 `harness` 来源字段**：新条目默认 `pi`，仅用于审计与将来迁移；不进简报、不参与排序，旧条目不批量回填；不因此开始 Codex / Claude / OpenCode 适配。
-## v0.3 — 时间感知与分域抽取
 
-### 1. 区分记录时间与事实有效时间
+## v0.3 — 抽取硬闸（已发布 2026-11-26）
+
+> 时间感知、按 scope 定制抽取与时间类基准未随本版发布，见「下一版本（未发布）」。
+
+### 1. 抽取硬闸（已完成）
+
+- 候选必须附用户原话逐字引文：引文溯源是唯一强闸（`unverified`）；引文验过后正文只拦结构性垃圾（40 位 commit hash / 代码围栏 → `noise`），命令、路径、任务书词等主题 token 一律放行。过程自述不再单独判定，引文验过即按事实放行、对不上则走 `unverified`；纯函数 `applyExtractionGate`（`extensions/src/extract.ts`）在归一之后、落库决策之前生效，手工 `remember` 不走闸；
+- 两档模式：默认 `enforce` 拦下并记账；`LIVING_MEMORY_EXTRACT_GATE=0` 进入 `shadow`（照记台账、候选照常落库，用于上线前评估误杀率）。配置读取在 `extensions/src/config.ts` 的 `Config.extractGate`；
+- 被闸台账 `extract-gates.jsonl`（最近 200 条）+ `source=extract` 近 7 天被闸条数、enforce/shadow 分布、原因分布与最近 5 条正文摘要（`gateHealthText`）；
+- `activity.log` 两行观测：插件加载 `loaded version=… reason=… gate=enforce|shadow`（`extensions/living-memory.ts`），每次抽取 `auto-extract gates mode=… accepted=… gated=… (trigger)`（`gateActivityLine`，gated=0 也落）。
+
+### 2. 召回与抽取基准（已完成）
+
+- `benchmarks/questions.jsonl` 56 题真实召回基准，`benchmarks/baseline.json` 246 候选，Recall@3 0.8800 / Recall@5 0.9300 / MRR@3 0.8400；
+- 门禁（`benchmarks/run.ts`）：Recall@3 相对基线退化 ≥5%（`GATE_RELATIVE_DROP`）与拒答相对基线 −5pp（`GATE_REFUSAL_DROP`）阻断；`--update-baseline` 重录基线；
+- 抽取决策回放：`benchmarks/extract-gold.jsonl` 32 案，`bun benchmarks/run.ts --extract` 只测解析、归一、冲突与配额，不联网，报告型，不进发布门禁。
+
+## 下一版本（未发布）
+
+### 1. 时间感知（设计待定，需先由基准证明收益）
 
 现有 `obtained_at / expires_at / review_after` 继续描述系统记录与治理周期；新增**可选**字段：
 
@@ -81,21 +103,16 @@ event_at: 2026-11-10      # 事件实际发生时间
 - 只有显式纠正、失效等治理动作设置相应有效边界，抽取器不得自动改写历史；
 - 简报默认只看当前有效事实，时间字段不增加固定简报体积。
 
-### 2. 按 scope 定制抽取策略
+### 2. 按 scope 定制抽取策略（未交付）
 
 - `global`：稳定偏好、通用约束、长期决策；
 - `project:*`：架构决策、验收命令、发布结果；
 - 隐私敏感范围：禁止自动抽取；
 - agent 产生的 outcome：必须附工具结果、文件变化或可核验事件，不能只凭回复文本记为完成。
 
-### 3. 时间类基准
+### 3. 时间类基准（未交付，依赖第 1 项）
 
 在召回问题集中加入“现在 / 以前 / 首次提到 / 已经完成 / 计划但未做”等题目，验证时间字段确实改善答案，而不是只增加元数据。
-
-### 4. 抽取硬闸（已完成）
-
-- 候选必须附用户原话逐字引文：引文溯源是唯一强闸（`unverified`）；引文验过后正文只拦结构性垃圾（40 位 commit hash / 代码围栏 → `noise`），命令、路径、任务书词等主题 token 一律放行。过程自述不再单独判定，引文验过即按事实放行、对不上则走 `unverified`；纯函数 `applyExtractionGate` 在归一之后、落库决策之前生效，手工 `remember` 不走闸；
-- 被闸台账 `extract-gates.jsonl`（最近 200 条）+ `source=extract` 近 7 天条数与原因分布；`LIVING_MEMORY_EXTRACT_GATE=0` 影子模式只记录不拦，用于上线前观察误杀。
 
 ## v0.4 — 按失败类型选择检索增强
 
@@ -129,7 +146,7 @@ event_at: 2026-11-10      # 事件实际发生时间
 ## v1.0 — 稳定契约
 
 1. **工具参数冻结**：`remember` / `living_memory` / `living_memory_update` 的参数与返回文案版本化，破坏性变更必须升大版本并提供 `action=migrate`；
-2. **数据格式契约**：`entries/*.md` 的 frontmatter 字段表定为公开格式，包含 v0.3 时间字段、可选 `harness` 及兼容规则；派生索引格式不保证稳定；
+2. **数据格式契约**：`entries/*.md` 的 frontmatter 字段表定为公开格式，包含可选时间字段（规划见「下一版本（未发布）」）、可选 `harness` 及兼容规则；派生索引格式不保证稳定；
 3. **迁移工具**：从旧 `MEMORY.md` / `SCRATCHPAD.md` / `daily/` 自动分流的再实现，供他人从零接管；
 4. **回滚演练**：旧版本安装 → 数据不动 → 回到新版本的完整验证流程进入测试；
 5. **质量基准纳入发布检查**：行为断言全绿但召回或提取质量显著退化时，仍不得发布。
