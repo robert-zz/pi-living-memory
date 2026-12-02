@@ -2,6 +2,7 @@
  * 用例集合。单进程只跑一个用例（扩展在加载时把 HOME 定为 STORE，无法中途切换）。
  * 由 run.ts 以「临时 HOME + 种子库 + 子进程」的方式逐个调用。
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { mem, mkCtx, load, out, counter, writeEntry } from "./harness.ts";
@@ -32,6 +33,7 @@ export const CASES: Meta[] = [
   { id: "hints", title: "提示：过期可归档提醒 + START_HINTS=0 静默", seed: "basic" },
   { id: "legacy-twin", title: "兼容：大写孪生文件会提示人工合并", seed: "basic" },
   { id: "profile", title: "画像：STATS 块刷新 + 幂等不写盘", seed: "basic" },
+  { id: "backup", title: "备份：memory/ 打包 + keep 轮转 + 失败文案", seed: "basic" },
   { id: "lock", title: "并发：两进程各加 8 条待办不互相覆盖", seed: "basic" },
   { id: "extract-fail", title: "抽取：失败可见（source=extract + 开屏提示）", seed: "basic" },
   { id: "promote", title: "转正：证据累积 + 复合分门槛", seed: "basic" },
@@ -1046,6 +1048,39 @@ async function body(id: string, home: string) {
       await L.handlers.session_start({ reason: "startup" }, ctx);
       const hint = ctx.notes.join(" | ");
       ok("开屏提示含失败次数", /抽取 24h 内失败 2 次/.test(hint), hint.slice(0, 80));
+      return;
+    }
+    case "backup": {
+      const L = await load(home, AUTO_OFF);
+      const backupDir = path.join(home, ".pi", "agent", "memory-backups");
+      const backupFiles = () => (fs.existsSync(backupDir) ? fs.readdirSync(backupDir).filter((f) => f.endsWith(".tar.gz")) : []);
+      const fixtureIds = [0, 1, 2].map((i) => `20260101-00000${i}-bk${i}`);
+      for (let i = 0; i < 3; i++)
+        writeEntry(home, {
+          id: fixtureIds[i],
+          kind: "decision",
+          status: "explicit",
+          scope: "global",
+          subject: `备份夹具${i}`,
+          body: `备份夹具${i} 正文。`,
+        });
+      const r1 = out(await L.call("living_memory_update", { action: "backup", keep: 1 }));
+      ok("backup 返回文件数/路径/份数", /^已备份 \d+ 个文件到 .+（\d+ 字节）· 现有备份 1 份（保留 1）· 清理 0 份/.test(r1), r1);
+      ok("首次备份落在 memory-backups/", backupFiles().length === 1, backupDir);
+      const r2 = out(await L.call("living_memory_update", { action: "backup", keep: 1 }));
+      ok("keep=1 连续两次只留 1 份并清理旧包", backupFiles().length === 1 && /清理 1 份/.test(r2), r2);
+      const file = path.join(backupDir, backupFiles()[0] ?? "");
+      const listing = spawnSync("tar", ["tzf", file], { encoding: "utf8" });
+      const listed = String(listing.stdout ?? "");
+      ok(
+        "tar tzf 能读包并列出三个条目路径",
+        listing.status === 0 && fixtureIds.every((id) => listed.includes(`./entries/${id}.md`)),
+        listed.replace(/\n/g, " | ").slice(0, 160),
+      );
+      // 失败路径：memory/ 不存在 → 明确文案不抛异常
+      fs.rmSync(mem(home), { recursive: true, force: true });
+      const r4 = out(await L.call("living_memory_update", { action: "backup", keep: 2 }));
+      ok("memory/ 不存在 → 明确提示不抛异常", r4.includes("记忆目录不存在") && backupFiles().length === 1, r4);
       return;
     }
     case "lock": {

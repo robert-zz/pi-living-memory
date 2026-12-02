@@ -25,6 +25,7 @@ import * as fs from "node:fs";
 
 import { cfg, clock, logger, refreshConfig, setClock, setConfig, setLogger, setSettingsReader } from "./src/config";
 import { PLUGIN_VERSION } from "./src/version";
+import { backupMemory } from "./src/backup";
 import { normSubject, textOf } from "./src/text";
 import { ACTIVE, KINDS, type Entry, type Meta } from "./src/manifest";
 import {
@@ -365,7 +366,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "living_memory_update",
     label: "长期记忆治理",
-    description: "治理长期记忆条目：confirm 确认推断 / supersede 纠正替换（旧条目保留 superseded 链）/ renew 续期 / expire 过期 / delete 删除（来源记入审计日志）/ restore 还原；以及 todo.md 待办：todo_done 勾选 / todo_undo 取消 / todo_add 新增；以及 summary.md 工程实况：summary_add 追加小节（自动建节与编号）/ summary_update 改写小节正文；过期批量清理：purge_expired（默认 dry_run，只列候选）。",
+    description: "治理长期记忆条目：confirm 确认推断 / supersede 纠正替换（旧条目保留 superseded 链）/ renew 续期 / expire 过期 / delete 删除（来源记入审计日志）/ restore 还原；以及 todo.md 待办：todo_done 勾选 / todo_undo 取消 / todo_add 新增；以及 summary.md 工程实况：summary_add 追加小节（自动建节与编号）/ summary_update 改写小节正文；过期批量清理：purge_expired（默认 dry_run，只列候选）；备份：backup 把整个 memory/ 打成 tar.gz 到 ~/.pi/agent/memory-backups/（keep 默认 5，允许 1–20）。",
     promptSnippet: "living_memory_update: 确认/纠正/续期/过期/删除条目；勾选或新增 todo.md 待办",
     promptGuidelines: [
       "When the user corrects a remembered fact, use living_memory_update supersede with the corrected text (never create a coexisting contradictory entry); when the user confirms an inference, use action confirm; when the user says某事已结束/失效, use expire.",
@@ -373,7 +374,7 @@ export default function (pi: ExtensionAPI) {
     ],
     parameters: Type.Object({
       id: Type.Optional(Type.String({ description: "条目 id 或唯一前缀（restore 可传已删除条目的 id）；todo_* 不需要" })),
-      action: StringEnum(["confirm", "supersede", "renew", "expire", "delete", "restore", "todo_done", "todo_undo", "todo_add", "todo_edit", "todo_delete", "todo_archive", "summary_add", "summary_update", "purge_expired", "rotate_recovery", "summary_archive", "profile_rebuild", "promote_scan", "style_scan", "auto_fact"]),
+      action: StringEnum(["confirm", "supersede", "renew", "expire", "delete", "restore", "todo_done", "todo_undo", "todo_add", "todo_edit", "todo_delete", "todo_archive", "summary_add", "summary_update", "purge_expired", "rotate_recovery", "summary_archive", "profile_rebuild", "promote_scan", "style_scan", "auto_fact", "backup"]),
       match: Type.Optional(Type.String({ description: "todo_done/todo_undo/todo_edit/todo_delete 必填：待办正文的唯一关键词（大小写不敏感子串）；summary_update 必填：小节标题的唯一关键词" })),
       section: Type.Optional(Type.String({ description: "todo_add 可选：`## ` 小节名关键词；缺省追加到最后一个待办之后" })),
       project: Type.Optional(Type.String({ description: "todo_add 可选：项目标记（写成行尾 @project，可用 source=todo query=@project 筛）" })),
@@ -390,7 +391,7 @@ export default function (pi: ExtensionAPI) {
       scope: Type.Optional(Type.String({ description: "批量 expire 可选：按 scope 精确选择（如 project:acme）" })),
       subject_contains: Type.Optional(Type.String({ description: "批量 expire 可选：subject 包含该子串（如「记忆」）" })),
       kind: Type.Optional(StringEnum(KINDS, { description: "批量 expire 可选：按类别选择" })),
-      keep: Type.Optional(Type.Number({ description: "summary_archive 可选：活动 summary.md 保留多少个最新小节，默认 60（LIVING_MEMORY_SUMMARY_KEEP 可改）" })),
+      keep: Type.Optional(Type.Number({ description: "summary_archive 可选：活动 summary.md 保留多少个最新小节，默认 60（LIVING_MEMORY_SUMMARY_KEEP 可改）；backup 可选：保留多少份备份，默认 5（1–20）" })),
     }),
     execute: toolExecute(async (_toolCallId: string, p: any, _sig: any, _upd: any, ctx: any) => {
       if (String(p.action).startsWith("todo_")) {
@@ -484,6 +485,7 @@ export default function (pi: ExtensionAPI) {
           ],
         };
       }
+      if (p.action === "backup") return { content: [{ type: "text", text: backupMemory(p.keep) }] };
       if (p.action === "auto_fact") {
         const a = autoFactRetro();
         const b = autoFactEvidence();

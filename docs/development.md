@@ -24,6 +24,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
   src/documents.ts               todo 与 summary 的操作及锁包装
   src/triage.ts                  自动清理 + 自指判定正则
   src/search.ts                  检索面、lint/routing、按问题召回
+  src/backup.ts                  全库 tar.gz 备份与按份数轮转（纯函数 selectBackupRotation）
   src/ops.ts                     **纯 re-export 兼容层**（12 行）
   src/brief.ts                   简报装配
   src/extract.ts                 自动抽取
@@ -38,7 +39,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
 ```bash
 cd /path/to/pi-living-memory
 # 改 extensions/ 下的代码
-bun tests/run.ts          # 74 用例 / 345 断言，跑在临时 HOME，不碰真库
+bun tests/run.ts          # 75 用例 / 356 断言，跑在临时 HOME，不碰真库
 bun run typecheck         # strict 类型门禁（需先跑 tests 生成 under-test）
 /reload                   # 包路径就是本目录，pi 重新读盘即生效
 git commit -am "..." && git tag v0.x.y
@@ -49,7 +50,7 @@ git commit -am "..." && git tag v0.x.y
 ## 类型门禁
 
 ```bash
-bun tests/run.ts          # 74 用例 / 345 断言；同时把源码复制成 tests/under-test/
+bun tests/run.ts          # 75 用例 / 356 断言；同时把源码复制成 tests/under-test/
 bun run typecheck         # tsc --noEmit（strict）；无输出即通过
 ```
 

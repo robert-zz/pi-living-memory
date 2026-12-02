@@ -12,6 +12,8 @@ import { clock } from "./config";
 
 /** 库根：加载期定一次（pi 扩展按 os.homedir() 找库，测试用临时 HOME 隔离） */
 export const STORE = path.join(os.homedir(), ".pi", "agent", "memory");
+/** 备份目录：与 memory/ 同级（不在库内，天然不会递归进备份包；ensureDirs 不创建它） */
+export const BACKUP_DIR = path.join(os.homedir(), ".pi", "agent", "memory-backups");
 export const ENTRIES_DIR = path.join(STORE, "entries");
 export const EXPIRED_DIR = path.join(STORE, "expired");
 export const RECOVERY_DIR = path.join(STORE, "recovery");

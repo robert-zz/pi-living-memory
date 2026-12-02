@@ -48,6 +48,7 @@ const originalHome = process.env.HOME;
 const pureHome = fs.mkdtempSync(path.join(os.tmpdir(), "lmtest-pure-"));
 process.env.HOME = pureHome;
 const extractModule = (await import(pathToFileURL(path.join(path.dirname(SELF), "under-test/src/extract.ts")).href)) as typeof import("../extensions/src/extract.ts");
+const backupModule = (await import(pathToFileURL(path.join(path.dirname(SELF), "under-test/src/backup.ts")).href)) as typeof import("../extensions/src/backup.ts");
 const pkgVersion = (JSON.parse(fs.readFileSync(path.join(path.dirname(SELF), "..", "package.json"), "utf8")) as { version: string }).version;
 const normalize = (items: unknown) => extractModule.normalizeExtractionItems(items);
 const projectDetailPath = normalize([
@@ -70,6 +71,19 @@ const projectDetailUsersPath = normalize([{ kind: "outcome", subject: "/Users/ke
 const projectDetailWindowsPath = normalize([{ kind: "outcome", subject: "C:\\work\\vault 的构建脚本", text: "构建走脚本", confidence: 0.9 }]);
 const emptySystemPrompt = extractModule.extractionSystemPrompt("");
 const existingSystemPrompt = extractModule.extractionSystemPrompt("既有条目：用户英语能力");
+
+const backupNames = Array.from({ length: 8 }, (_, i) => `memory-2026120${i + 1}-120000.tar.gz`);
+const backupSel5 = backupModule.selectBackupRotation(backupNames, 5);
+const backupSel1 = backupModule.selectBackupRotation(backupNames, 1);
+const backupMixed = backupModule.selectBackupRotation([...backupNames, "todo.md.bak", "other-20261201-120000.tar.gz", "memory-notes.tar.gz"], 5);
+const backupShuffled = backupModule.selectBackupRotation(
+  ["memory-20261205-120000.tar.gz", "memory-20261201-120000.tar.gz", "memory-20261208-120000.tar.gz", "memory-20261203-120000.tar.gz"],
+  2,
+);
+const backupSameSecond = backupModule.selectBackupRotation(
+  ["memory-20261201-120000.tar.gz", "memory-20261201-120000-02.tar.gz", "memory-20261201-120000-01.tar.gz"],
+  2,
+);
 
 const pureChecks = [
   {
@@ -142,6 +156,45 @@ const pureChecks = [
     name: "抽取 prompt 保留 existing 条目段落",
     ok: existingSystemPrompt.includes("既有条目：用户英语能力"),
     detail: existingSystemPrompt,
+  },
+  {
+    name: "备份轮转 keep=5：8 份留最新 5 份",
+    ok: backupSel5.keep.length === 5 && backupSel5.keep[0] === "memory-20261208-120000.tar.gz",
+    detail: backupSel5.keep.join(","),
+  },
+  {
+    name: "备份轮转 keep=5：删最老 3 份",
+    ok: backupSel5.remove.length === 3 && backupSel5.remove.every((n) => backupNames.slice(0, 3).includes(n)),
+    detail: backupSel5.remove.join(","),
+  },
+  {
+    name: "备份轮转 keep=1：只留最新 1 份",
+    ok: backupSel1.keep.length === 1 && backupSel1.keep[0] === "memory-20261208-120000.tar.gz" && backupSel1.remove.length === 7,
+    detail: `${backupSel1.keep.length}/${backupSel1.remove.length}`,
+  },
+  {
+    name: "备份轮转：非备份文件名不进 keep/remove",
+    ok: ["todo.md.bak", "other-20261201-120000.tar.gz", "memory-notes.tar.gz"].every(
+      (n) => !backupMixed.keep.includes(n) && !backupMixed.remove.includes(n),
+    ),
+    detail: backupMixed.keep.join(","),
+  },
+  {
+    name: "备份轮转：乱序文件名按时间倒排",
+    ok:
+      backupShuffled.keep[0] === "memory-20261208-120000.tar.gz" &&
+      backupShuffled.keep[1] === "memory-20261205-120000.tar.gz" &&
+      backupShuffled.remove[0] === "memory-20261203-120000.tar.gz" &&
+      backupShuffled.remove[1] === "memory-20261201-120000.tar.gz",
+    detail: `${backupShuffled.keep.join(",")} | ${backupShuffled.remove.join(",")}`,
+  },
+  {
+    name: "备份轮转：同一秒 -NN 后缀按序保留（防覆盖）",
+    ok:
+      backupSameSecond.keep[0] === "memory-20261201-120000-02.tar.gz" &&
+      backupSameSecond.keep[1] === "memory-20261201-120000-01.tar.gz" &&
+      backupSameSecond.remove[0] === "memory-20261201-120000.tar.gz",
+    detail: `${backupSameSecond.keep.join(",")} | ${backupSameSecond.remove.join(",")}`,
   },
 ];
 if (originalHome === undefined) delete process.env.HOME;

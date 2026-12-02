@@ -34,7 +34,7 @@ sends the tail of each conversation to *your own* model provider for memory extr
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 74 cases, 345 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 75 cases, 356 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -118,7 +118,7 @@ Write one fact. Admission kinds: `preference` / `constraint` / `commitment` / `r
 
 ### `living_memory_update` (governance)
 
-`confirm` | `supersede` | `renew` | `expire` (without an id it selects a batch by `kind/scope/subject_contains`, `dry_run` by default) | `delete` | `restore` | `todo_done` | `todo_undo` | `todo_add` | `todo_edit` | `todo_delete` | `todo_archive` | `summary_add` | `summary_update` | `summary_archive` (moves the oldest sections to the archive, keeps 60 by default) | `purge_expired` (dry_run by default) | `rotate_recovery` | `profile_rebuild` | `promote_scan` (read-only: ranks inference entries by composite score, `match` works as a limit) | `auto_fact` (manually runs A+B promotion and returns the list per class)
+`confirm` | `supersede` | `renew` | `expire` (without an id it selects a batch by `kind/scope/subject_contains`, `dry_run` by default) | `delete` | `restore` | `todo_done` | `todo_undo` | `todo_add` | `todo_edit` | `todo_delete` | `todo_archive` | `summary_add` | `summary_update` | `summary_archive` (moves the oldest sections to the archive, keeps 60 by default) | `purge_expired` (dry_run by default) | `rotate_recovery` | `profile_rebuild` | `promote_scan` (read-only: ranks inference entries by composite score, `match` works as a limit) | `auto_fact` (manually runs A+B promotion and returns the list per class) | `backup` (tars the whole `memory/` into `~/.pi/agent/memory-backups/`, keeps 5 by default, `keep` accepts 1–20)
 
 ### Slash commands
 
@@ -253,7 +253,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (74 cases / 345 assertions, about 5s)
+bun tests/run.ts            # all (75 cases / 356 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```
