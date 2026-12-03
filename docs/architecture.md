@@ -166,7 +166,7 @@ flowchart LR
   G -->|超出| H[计数 dropped，进页脚]
   G -->|未超| I[拼行]
   H --> I
-  I --> J[页脚：活动 N · 到期 N · 待确认 N<br/>简报 M/T（N 条未显示）· 待办 N 项]
+  I --> J[页脚：活动 N · 到期 N · 待确认 N<br/>简报 M/T（N 条未显示）· 待办 N 项<br/>注入 N 字符 · 召回 N 条]
   J --> K[追加到 systemPrompt]
 ```
 

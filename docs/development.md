@@ -39,7 +39,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
 ```bash
 cd /path/to/pi-living-memory
 # 改 extensions/ 下的代码
-bun tests/run.ts          # 80 用例 / 381 断言，跑在临时 HOME，不碰真库
+bun tests/run.ts          # 81 用例 / 387 断言，跑在临时 HOME，不碰真库
 bun run typecheck         # strict 类型门禁（需先跑 tests 生成 under-test）
 /reload                   # 包路径就是本目录，pi 重新读盘即生效
 git commit -am "..." && git tag v0.x.y
@@ -50,7 +50,7 @@ git commit -am "..." && git tag v0.x.y
 ## 类型门禁
 
 ```bash
-bun tests/run.ts          # 80 用例 / 381 断言；同时把源码复制成 tests/under-test/
+bun tests/run.ts          # 81 用例 / 387 断言；同时把源码复制成 tests/under-test/
 bun run typecheck         # tsc --noEmit（strict）；无输出即通过
 ```
 
@@ -68,7 +68,7 @@ bun run typecheck         # tsc --noEmit（strict）；无输出即通过
 
 1. **派生数据永不作事实源**：索引坏了就重建，绝不用索引反推条目。
 2. **写路径必须有锁**：`summary.md` / `todo.md` 的读—改—写包在跨进程 `.lock`（O_EXCL，陈旧锁 30s 接管，最长等 3s）。
-3. **简报有硬上限**：任何新增注入内容都要进分档预算，不得直接拼接。
+3. **简报有硬上限**：任何新增注入内容都要进分档预算，不得直接拼接（头部文案与页脚统计属固定开销，不进分档预算）。
 4. **自动转正有闸门**：`inference` → `confirmed` 有两条自动路径（置信度 ≥0.85、证据 ≥3 天且复合分 ≥0.80），但 `kind=relation` 与 `action_impact=needs-confirm` **永不自动**，只能人工 `confirm`。
 5. **过期不删数据**：`expired/` 与 `recovery/` 都靠轮转而非删除清理。
 6. **读宽松、写严格**：frontmatter 校验在读路径只记录不阻断，写路径拒绝非法字段，生命周期操作对历史快照放宽。

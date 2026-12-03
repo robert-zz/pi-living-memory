@@ -14,6 +14,7 @@ export const CASES: Meta[] = [
   { id: "brief", title: "简报：分档顺序 / 上限 / 页脚 / 项目命中", seed: "basic" },
   { id: "brief-optout", title: "简报：LIVING_MEMORY_BRIEF=0 不注入", seed: "basic" },
   { id: "brief-readbudget", title: "简报：不再读 entries 正文（读盘 0 次）", seed: "bulk" },
+  { id: "brief-cost", title: "简报：页脚注入字符数 + 召回条数", seed: "bulk" },
   { id: "remember", title: "写入：索引行同步 + 同 subject/kind 查重拦截", seed: "basic" },
   { id: "supersede", title: "纠正：supersede 换代 + 替代链护栏", seed: "basic" },
   { id: "expire", title: "失效：expire → renew 复活 → expire+restore 往返", seed: "basic" },
@@ -178,6 +179,34 @@ async function body(id: string, home: string) {
       ok("简报不读 entries 正文", entryReads.length === 0, `${entryReads.length} 次 / 共 ${hits.length} 次读盘`);
       ok("简报只读索引与 todo", hits.every((h) => /index\.json|summary-index\.json|todo-index\.json|todo\.md/.test(h.file)), hits.map((h) => h.file).join(","));
       ok("30 条正文未进内存", hits.reduce((s, h) => s + h.bytes, 0) < 20000, `${hits.reduce((s, h) => s + h.bytes, 0)} 字节`);
+      return;
+    }
+    case "brief-cost": {
+      // bulk 语料里 30 条同词条会触发召回的高频词元闸门；另加一条更老的全局条目：
+      // 它进不了全局档（cap 5），只走召回，才能验证「召回 N 条」真的随命中变化。
+      writeEntry(home, {
+        id: "20251230-999998-c0st",
+        kind: "decision",
+        subject: "注入字符校验",
+        body: "注入字符校验：召回基准条目。",
+        obtained_at: "2025-12-30T00:00:00.000Z",
+      });
+      const L = await load(home, AUTO_OFF);
+      const ctx = mkCtx("/work/acme");
+      const briefOf = async (prompt?: string) => {
+        const r: any = await L.handlers.before_agent_start({ systemPrompt: "BASE", ...(prompt ? { prompt } : {}) }, ctx);
+        return String(r?.systemPrompt ?? "");
+      };
+      const base = await briefOf();
+      const chars = Number(base.match(/注入 (\d+) 字符/)?.[1] ?? NaN);
+      ok("页脚有注入字符数", /注入 \d+ 字符/.test(base), base.split("\n").at(-1));
+      ok("无 query 时召回 0 条", /召回 0 条/.test(base), base.match(/召回 \d+ 条/)?.[0]);
+      ok("注入字符数 = 简报本块长度（不含两项统计）", Number.isFinite(chars) && base.length - chars <= 80, `${base.length} - ${chars} = ${base.length - chars}`);
+      const hit = await briefOf("注入字符校验");
+      const hitChars = Number(hit.match(/注入 (\d+) 字符/)?.[1] ?? NaN);
+      ok("命中 query 后召回 1-3 条", /召回 [1-3] 条/.test(hit), hit.match(/召回 \d+ 条/)?.[0]);
+      ok("召回段确实注入", hit.includes("· 召回（按本轮提问）：") && hit.includes("注入字符校验"), hit.split("\n").find((l) => l.startsWith("· 召回"))?.slice(0, 80));
+      ok("召回计入后注入字符数随之增大", hitChars > chars, `${chars} → ${hitChars}`);
       return;
     }
     case "remember": {
@@ -850,7 +879,7 @@ async function body(id: string, home: string) {
       const r: any = await L.handlers.before_agent_start({ systemPrompt: "BASE", prompt: "测试决策" }, mkCtx("/work/acme"));
       const txt = String(r?.systemPrompt ?? "");
       ok("关闭后仍注入简报", txt.includes("长期记忆"), txt.slice(0, 40));
-      ok("关闭后没有召回段", !txt.includes("· 召回"), txt.slice(-80));
+      ok("关闭后没有召回段", !txt.includes("· 召回（按本轮提问）：") && /召回 0 条/.test(txt), txt.slice(-80));
       ok("关闭后未进分档的条目仍不出现", !txt.includes("测试决策乙"), `len=${txt.length}`);
       return;
     }

@@ -422,12 +422,24 @@ function recallFor(
   return rankRecall(query, corpus, excludeIds);
 }
 
-/** 简报尾部召回段：固定格式、最多 3 条、整段 ≤300 字符 */
-export function recallLine(query: string | undefined, cwd: string | undefined, excludeIds: Set<string>): string {
-  if (!refreshConfig().recallEnabled || !query) return "";
+/**
+ * 简报尾部召回段：固定格式、最多 3 条、整段 ≤300 字符。
+ * count 是命中条数（截断到 300 字符时仍是 hits.length），供页脚显示「召回 N 条」。
+ */
+export function recallLineCounted(
+  query: string | undefined,
+  cwd: string | undefined,
+  excludeIds: Set<string>,
+): { line: string; count: number } {
+  if (!refreshConfig().recallEnabled || !query) return { line: "", count: 0 };
   const hits = recallFor(query, cwd, excludeIds);
-  if (!hits.length) return "";
+  if (!hits.length) return { line: "", count: 0 };
   const items = hits.map((h) => `[${h.subject.slice(0, 80)}](${h.id.slice(0, 8)})`);
   const line = `· 召回（按本轮提问）：${items.join(" · ")}`;
-  return line.length > 300 ? line.slice(0, 300) : line;
+  return { line: line.length > 300 ? line.slice(0, 300) : line, count: hits.length };
+}
+
+/** 兼容旧调用方：只要召回段文本 */
+export function recallLine(query: string | undefined, cwd: string | undefined, excludeIds: Set<string>): string {
+  return recallLineCounted(query, cwd, excludeIds).line;
 }

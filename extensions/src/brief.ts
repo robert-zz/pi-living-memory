@@ -1,6 +1,6 @@
 /**
  * 简报：分档预算、待办摘录/到期、画像摘要、召回段与页脚。
- * 依赖图 L5：config / paths / text / manifest / recall（经 ops 的 recallLine）/ entry-store / todo-store / ops。
+ * 依赖图 L5：config / paths / text / manifest / recall（经 ops 的 recallLineCounted）/ entry-store / todo-store / ops。
  * 只读索引行做简报（不装载 entries 正文）；brief() 是面板用的全量口径，两者分开命名。
  */
 import * as fs from "node:fs";
@@ -12,7 +12,7 @@ import { isNegation } from "./text";
 import { PROFILE_BRIEF_FLAG, PROFILE_FILE } from "./paths";
 import { entryStore } from "./stores/entry-store";
 import { dueState, todoStore } from "./stores/todo-store";
-import { inScope, isDue, recallLine, todoDigest } from "./ops";
+import { inScope, isDue, recallLineCounted, todoDigest } from "./ops";
 
 // ---------- Phase 5：简报分层预算 + 文档检索辅助 ----------
 // 简报改为分档配额：到期 > 待确认推断 > 当前项目 scope > 全局，各档独立上限；
@@ -182,14 +182,24 @@ export function buildBrief(cwd?: string, query?: string): string {
   }
 
   // 召回段必须排在所有分档/待办/画像之后；预算不够时先砍它，不挤占既有档位
-  const recall = recallLine(query, cwd, usedIds);
-  if (recall && used + recall.length + 1 <= cfg.briefMaxChars) {
-    lines.push(recall);
-    used += recall.length + 1;
+  const recall = recallLineCounted(query, cwd, usedIds);
+  let recallInjected = 0;
+  if (recall.line && used + recall.line.length + 1 <= cfg.briefMaxChars) {
+    lines.push(recall.line);
+    used += recall.line.length + 1;
+    recallInjected = recall.count;
   }
 
   const shownNote = `${lines.length}/${visible.length}${dropped ? `（${dropped} 条未显示，用 living_memory 查全文）` : ""}`;
   const dueTodoCount = todoStore.dueRows().length;
-  const tail = `\n（活动 ${active.length} · 到期 ${due.length} · 待确认 ${pending.length} · 简报 ${shownNote}${openTodos ? ` · 待办 ${openTodos} 项` : ""}${dueTodoCount ? ` · 待办到期 ${dueTodoCount} 项` : ""} — 检索 source=todo/summary/entries；治理 /memory）`;
-  return `\n\n## Living Memory（个人长期记忆层 · Today 契约）\n到期项需处理；[待确认] 是未经确认的推断，只能作弱参考，不得当事实引用。完整正文用 living_memory；纠正用 living_memory_update supersede；工程实况用 living_memory source=summary/todo 检索；待办勾选用 living_memory_update action=todo_done match=唯一关键词。\n${lines.join("\n")}${tail}`;
+  const segs = [`活动 ${active.length}`, `到期 ${due.length}`, `待确认 ${pending.length}`, `简报 ${shownNote}`];
+  if (openTodos) segs.push(`待办 ${openTodos} 项`);
+  if (dueTodoCount) segs.push(`待办到期 ${dueTodoCount} 项`);
+  // 注入字符 = 本块长度（不含这两项统计本身），用于观察 brief 的固定成本；
+  // 页脚增量属固定开销，不计入分档预算（与头部的规定一致）。
+  const tailNoStats = `\n（${segs.join(" · ")} — 检索 source=todo/summary/entries；治理 /memory）`;
+  const head = `\n\n## Living Memory（个人长期记忆层 · Today 契约）\n到期项需处理；[待确认] 是未经确认的推断，只能作弱参考，不得当事实引用。完整正文用 living_memory；纠正用 living_memory_update supersede；工程实况用 living_memory source=summary/todo 检索；待办勾选用 living_memory_update action=todo_done match=唯一关键词。\n${lines.join("\n")}`;
+  const chars = (head + tailNoStats).length;
+  const tail = `\n（${segs.join(" · ")} · 注入 ${chars} 字符 · 召回 ${recallInjected} 条 — 检索 source=todo/summary/entries；治理 /memory）`;
+  return head + tail;
 }

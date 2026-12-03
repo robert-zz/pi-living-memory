@@ -34,7 +34,7 @@ sends the tail of each conversation to *your own* model provider for memory extr
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 80 cases, 381 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 81 cases, 387 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -154,8 +154,10 @@ Self-check: `living_memory source=lint`. Session-start hints also report structu
 Each turn's brief has a hard cap (`LIVING_MEMORY_BRIEF_MAX_CHARS`, 2400 characters by default), filled in the order due -> project facts -> pending -> global. The global tier puts **negative preferences (don't / never / avoid ...) first and tags them `[雷区]`**, one line at 130 characters, with the footer:
 
 ```
-活动 N · 到期 N · 待确认 N · 简报 M/T（N 条未显示） · 待办 N 项
+活动 N · 到期 N · 待确认 N · 简报 M/T（N 条未显示） · 待办 N 项 · 注入 N 字符 · 召回 N 条
 ```
+
+`注入 N 字符` is the length of the brief itself, **excluding these two stats**; the footer increment is fixed overhead and, like the header, is not charged to the tiered budget. `召回 N 条` only counts hits that actually made it past the budget.
 
 No matter how many entries the library holds, the context never blows up.
 
@@ -253,7 +255,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (80 cases / 381 assertions, about 5s)
+bun tests/run.ts            # all (81 cases / 387 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```
