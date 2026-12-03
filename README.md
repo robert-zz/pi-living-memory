@@ -34,7 +34,7 @@ sends the tail of each conversation to *your own* model provider for memory extr
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 81 cases, 387 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 82 cases, 393 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -45,7 +45,7 @@ as `peerDependencies` and never bundled; a physical copy would bypass Pi's modul
 1. **Writes to disk**: creates directories under `~/.pi/agent/memory/`, writes entries and files such as `index.json`. Removing the extension does not remove these files.
 2. **Sends conversation to the model (on by default)**: at the end of each session (`agent_settled`), the extension sends this turn's conversation slice (your prompts and the tail of assistant replies) to **your own configured model provider** for one extraction pass that proposes facts worth remembering. Scheduling is local code and the call goes through your existing model channel, **no third-party service**, but the text does reach that provider and is billed against your tokens. Set `LIVING_MEMORY_EXTRACT=0` to opt out.
 3. **May auto-promote inference to fact (on by default)**: extracted candidates with `basis=inference` and `confidence >= 0.85` are written as `status=confirmed` (`LIVING_MEMORY_AUTO_FACT` tunes the threshold, `1` disables promotion). `relation` and `action_impact=needs-confirm` are never auto-promoted.
-4. **Session-start hints**: on startup it may show the expired count, todos due, or a profile not summarized for 30 days in the status bar or notifications (`LIVING_MEMORY_START_HINTS=0` disables).
+4. **Session-start hints**: on startup it may show the expired count, todos due, a profile not summarized for 30 days, or the age of the last backup when it is 7+ days old, in the status bar or notifications (`LIVING_MEMORY_START_HINTS=0` disables).
 
 All data is plain markdown + JSON: no database, no network reporting. To wipe it completely run `rm -rf ~/.pi/agent/memory` (back it up first).
 
@@ -161,7 +161,7 @@ Each turn's brief has a hard cap (`LIVING_MEMORY_BRIEF_MAX_CHARS`, 2400 characte
 
 No matter how many entries the library holds, the context never blows up.
 
-`session_start` only reports, never touches data: due entries that can be archived, completed todos that can be archived, extraction failures in the last 24h, summary sections above the limit. `LIVING_MEMORY_START_HINTS=0` turns it off.
+`session_start` only reports, never touches data: due entries that can be archived, completed todos that can be archived, extraction failures in the last 24h, summary sections above the limit, and a backup at least 7 days old (with its age). `LIVING_MEMORY_START_HINTS=0` turns it off.
 
 ## Environment variables
 
@@ -255,7 +255,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (81 cases / 387 assertions, about 5s)
+bun tests/run.ts            # all (82 cases / 393 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

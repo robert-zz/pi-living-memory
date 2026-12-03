@@ -120,7 +120,7 @@ pi install /path/to/pi-living-memory
 
 每轮注入的简报有硬上限（`LIVING_MEMORY_BRIEF_MAX_CHARS`，默认 2400 字符），按「到期 → 项目事实 → 待确认 → 全局」分档，全局档里**负面偏好（不要/禁止/避免…）排最前并打 `[雷区]` 标签**，单行 130 字符，页脚给出 `活动 N · 到期 N · 待确认 N · 简报 M/T（N 条未显示） · 待办 N 项 · 注入 N 字符 · 召回 N 条`。`注入 N 字符` 统计的是简报表本体，**不含这两项统计自身**；页脚增量属固定开销，与头部一样不进分档预算，`召回 N 条` 只算真正通过预算进入简报的命中 —— **条目再多也不会挤爆上下文**。
 
-`session_start` 只提示、不动数据：到期可归档条数、已完成待办可归档条数、24h 内抽取失败次数、summary 小节数超限。`LIVING_MEMORY_START_HINTS=0` 关掉。
+`session_start` 只提示、不动数据：到期可归档条数、已完成待办可归档条数、24h 内抽取失败次数、summary 小节数超限、上次备份 ≥7 天时提示距今天数。`LIVING_MEMORY_START_HINTS=0` 关掉。
 
 ## 环境变量
 
@@ -205,7 +205,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（81 用例 / 387 断言，约 5s）
+bun tests/run.ts            # 全部（82 用例 / 393 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

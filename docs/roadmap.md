@@ -28,7 +28,7 @@ flowchart LR
 | 高置信与证据驱动自动转正；relation / needs-confirm 永久排除 | ✅ |
 | 模块化拆分，依赖单向无环，模块顶层零 IO | ✅ |
 | npm 发布、GitHub Actions、包内 docs | ✅ |
-| 回归测试 81 用例 / 387 断言 | ✅ |
+| 回归测试 82 用例 / 393 断言 | ✅ |
 
 ## v0.2.x — 召回质量基线与工程补齐
 
@@ -57,7 +57,8 @@ flowchart LR
 
 ### 3. 工程项
 
-- **`backup` 动作（已完成）**：`living_memory_update action=backup keep=5`（`keep` 1–20，默认 5），把整个 `memory/` 打成 `tar.gz` 放 `~/.pi/agent/memory-backups/`；轮转由纯函数 `selectBackupRotation(names, keep)` 决定，只清理同前缀 `memory-*.tar.gz` 的第 `keep` 份之后旧备份。开屏「上次备份 N 天前」提示仍未做；
+- **`backup` 动作（已完成）**：`living_memory_update action=backup keep=5`（`keep` 1–20，默认 5），把整个 `memory/` 打成 `tar.gz` 放 `~/.pi/agent/memory-backups/`；轮转由纯函数 `selectBackupRotation(names, keep)` 决定，只清理同前缀 `memory-*.tar.gz` 的第 `keep` 份之后旧备份；
+- **开屏备份提醒（已完成）**：最近一次合法备份 ≥7 天时，`session_start` 提示「上次备份 N 天前」；按 `mtime` 计算（文件名时间戳是本地墙钟），非法文件名不参与，不自动触发备份；
 - **导入/合并**：`living_memory_update action=import file=...`，按 `id` 去重，`superseded` 链按 `obtained_at` 取最新，冲突写 `lint` 待人工裁决；
 - **`LIVING_MEMORY_STORE`**：数据目录可配，支持多库隔离、迁移和测试。先统一路径访问并保留现有文件存储实现；**不提前抽象 SQLite/Postgres 多后端**，纯文本仍是事实源。它是可移植性能力，**不再是 npm 发布前置条件**；
 - **`profile.md` 半自动草稿**：只生成「候选结论 + 证据 id」到 `profile-draft.md`，绝不直接改写 profile.md。

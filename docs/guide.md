@@ -74,7 +74,7 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 | `summary_archive` | 最老的小节移到 `summary-archive.md`（默认保留 60 节） |
 | `purge_expired` | `expired/` 里超 30 天的条目真正移出热库（默认 dry_run） |
 | `rotate_recovery` | `recovery/` 超 180 天的快照清理 |
-| `backup` | 把整个 `memory/` 打成 `tar.gz` 到 `~/.pi/agent/memory-backups/`，默认保留 5 份（`keep` 1–20），只清理同前缀旧备份 |
+| `backup` | 把整个 `memory/` 打成 `tar.gz` 到 `~/.pi/agent/memory-backups/`，默认保留 5 份（`keep` 1–20），只清理同前缀旧备份；最近一次合法备份 ≥7 天时开屏提示「上次备份 N 天前」 |
 | `profile_rebuild` | 重算 `profile.md` 的统计块（幂等，无变化不写盘） |
 
 ## 6. 日常三条动线

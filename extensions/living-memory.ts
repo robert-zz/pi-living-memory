@@ -25,7 +25,7 @@ import * as fs from "node:fs";
 
 import { cfg, clock, logger, refreshConfig, setClock, setConfig, setLogger, setSettingsReader } from "./src/config";
 import { PLUGIN_VERSION } from "./src/version";
-import { backupMemory } from "./src/backup";
+import { BACKUP_REMINDER_DAYS, backupMemory, lastBackupAgeDays } from "./src/backup";
 import { normSubject, textOf } from "./src/text";
 import { ACTIVE, KINDS, type Entry, type Meta } from "./src/manifest";
 import {
@@ -902,6 +902,9 @@ function refreshProfile(dry = true): string {
           const why = [...new Set(fail24.map((f) => f.reason))].join("/");
           hints.push(`抽取 24h 内失败 ${fail24.length} 次（${why}）：source=extract 看原因与原文片段`);
         }
+        const backupAge = lastBackupAgeDays();
+        if (backupAge !== null && backupAge >= BACKUP_REMINDER_DAYS)
+          hints.push(`上次备份 ${Math.floor(backupAge)} 天前（action=backup 立即快照全库）`);
         const secs = summaryStore.index().length;
         if (secs > cfg.summaryKeep) {
           const autoKeep = refreshConfig().autoArchiveKeep;

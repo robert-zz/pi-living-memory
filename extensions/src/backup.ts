@@ -44,6 +44,33 @@ export function normalizeBackupKeep(value: unknown): number {
   return Math.min(BACKUP_KEEP_MAX, Math.max(BACKUP_KEEP_MIN, n));
 }
 
+export const BACKUP_REMINDER_DAYS = 7;
+
+/** 最近一次备份距今多少天；无备份目录/无合法备份/任何异常 → null（绝不抛） */
+export function lastBackupAgeDays(now = clock.now()): number | null {
+  try {
+    if (!fs.existsSync(BACKUP_DIR)) return null;
+    const names = fs.readdirSync(BACKUP_DIR);
+    // keep=names.length 即全留：复用轮转的合法性判定，非法文件名不会混进来
+    const valid = selectBackupRotation(names, names.length).keep;
+    if (!valid.length) return null;
+    // 用 mtime（epoch）而不是文件名排序：文件名是本地墙钟，跨时区/拷贝后可能失真
+    let newest = -Infinity;
+    for (const name of valid) {
+      try {
+        const mtime = fs.statSync(path.join(BACKUP_DIR, name)).mtimeMs;
+        if (mtime > newest) newest = mtime;
+      } catch {
+        // 并发删除或单文件读不到：跳过，仍用其余备份判断
+      }
+    }
+    if (!Number.isFinite(newest)) return null;
+    return (now - newest) / 86_400_000;
+  } catch {
+    return null;
+  }
+}
+
 /** 本地时间戳（不是 UTC）：文件名按人看到的本地墙上时间排序 */
 function localStamp(now: number): string {
   const d = new Date(now);

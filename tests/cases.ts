@@ -35,6 +35,7 @@ export const CASES: Meta[] = [
   { id: "legacy-twin", title: "兼容：大写孪生文件会提示人工合并", seed: "basic" },
   { id: "profile", title: "画像：STATS 块刷新 + 幂等不写盘", seed: "basic" },
   { id: "backup", title: "备份：memory/ 打包 + keep 轮转 + 失败文案", seed: "basic" },
+  { id: "backup-reminder", title: "提示：上次备份 ≥7 天时开屏提醒距今天数", seed: "basic" },
   { id: "lock", title: "并发：两进程各加 8 条待办不互相覆盖", seed: "basic" },
   { id: "extract-fail", title: "抽取：失败可见（source=extract + 开屏提示）", seed: "basic" },
   { id: "promote", title: "转正：证据累积 + 复合分门槛", seed: "basic" },
@@ -1115,6 +1116,57 @@ async function body(id: string, home: string) {
       fs.rmSync(mem(home), { recursive: true, force: true });
       const r4 = out(await L.call("living_memory_update", { action: "backup", keep: 2 }));
       ok("memory/ 不存在 → 明确提示不抛异常", r4.includes("记忆目录不存在") && backupFiles().length === 1, r4);
+      return;
+    }
+    case "backup-reminder": {
+      const L = await load(home, AUTO_OFF);
+      const backupDir = path.join(home, ".pi", "agent", "memory-backups");
+      const day = 86_400_000;
+      const stamp = (daysAgo: number) => new Date(Date.now() - daysAgo * day);
+      const writeBackup = (name: string, daysAgo: number) => {
+        const file = path.join(backupDir, name);
+        fs.writeFileSync(file, "");
+        fs.utimesSync(file, stamp(daysAgo), stamp(daysAgo));
+      };
+      const startHints = async (ext: any) => {
+        const ctx = mkCtx("/work/acme");
+        await ext.handlers.session_start({ reason: "startup" }, ctx);
+        return ctx.notes.join(" | ");
+      };
+      // 先落一条可归档的过期条目：验证无备份目录时既有提示不被新逻辑吞掉
+      await L.call("living_memory_update", { action: "expire", id: "20260101-000002-c3d4" });
+      fs.mkdirSync(backupDir, { recursive: true });
+      writeBackup("memory-20260101-120000.tar.gz", 11);
+      // 非法名比合法包新得多：不应参与「最近一次备份」计算
+      writeBackup("todo.md.bak", 0);
+      writeBackup("memory-abc.tar.gz", 0);
+
+      const { lastBackupAgeDays } = await import("./under-test/src/backup.ts");
+      const age11 = lastBackupAgeDays();
+      ok("非法备份名不参与计算（最近仍是 11 天前的合法包）", age11 !== null && Math.floor(age11) === 11, String(age11));
+
+      const notes11 = await startHints(L);
+      ok("11 天前备份 → 开屏提示距今天数", notes11.includes("上次备份 11 天前"), notes11.slice(0, 120));
+
+      writeBackup("memory-20260101-120000.tar.gz", 1);
+      const notes1 = await startHints(L);
+      ok("1 天前备份 → 不提示", !notes1.includes("上次备份"), notes1.slice(0, 120));
+
+      fs.rmSync(backupDir, { recursive: true, force: true });
+      const ageNone = lastBackupAgeDays();
+      ok("无备份目录 → 返回 null", ageNone === null, String(ageNone));
+      const notesNone = await startHints(L);
+      ok(
+        "无备份目录 → 不提示且原有提示仍在",
+        !notesNone.includes("上次备份") && notesNone.includes("过期 1 条可归档"),
+        notesNone.slice(0, 160),
+      );
+
+      fs.mkdirSync(backupDir, { recursive: true });
+      writeBackup("memory-20260101-120000.tar.gz", 11);
+      const L2 = await load(home, { LIVING_MEMORY_START_HINTS: "0", ...AUTO_OFF });
+      const notesOff = await startHints(L2);
+      ok("START_HINTS=0 → 不提示上次备份", !notesOff.includes("上次备份"), notesOff.slice(0, 120));
       return;
     }
     case "lock": {
