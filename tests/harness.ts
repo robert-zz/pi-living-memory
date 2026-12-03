@@ -99,7 +99,7 @@ const FM = (o: Record<string, string>) =>
     .join("\n") +
   "\n---\n";
 
-export function writeEntry(home: string, e: { id: string; kind?: string; status?: string; subject: string; scope?: string; expires_at?: string; review_after?: string; basis?: string; source?: string; body: string }) {
+export function writeEntry(home: string, e: { id: string; kind?: string; status?: string; subject: string; scope?: string; expires_at?: string; review_after?: string; basis?: string; source?: string; obtained_at?: string; body: string }) {
   const dir = path.join(mem(home), "entries");
   fs.mkdirSync(dir, { recursive: true });
   const fm = FM({
@@ -110,7 +110,7 @@ export function writeEntry(home: string, e: { id: string; kind?: string; status?
     scope: e.scope ?? "global",
     basis: e.basis ?? "explicit",
     source: e.source ?? "fixture",
-    obtained_at: "2026-01-01T00:00:00.000Z",
+    obtained_at: e.obtained_at ?? "2026-01-01T00:00:00.000Z",
     confirmed_at: "2026-01-01T00:00:00.000Z",
     expires_at: e.expires_at ?? "",
     review_after: e.review_after ?? "2027-01-01",

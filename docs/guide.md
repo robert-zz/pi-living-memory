@@ -53,7 +53,7 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 | `lint` | 同 subject 条目的相似度自检 | `living_memory source=lint` |
 | `routing` | 条目 ↔ summary 归属建议 | `living_memory source=routing` |
 | `archive` | qmd 只读快照（旧 MEMORY/SCRATCHPAD/daily） | `living_memory source=archive query=软链` |
-| `extract` | 抽取器健康 | `living_memory source=extract` |
+| `extract` | 抽取器健康 + 近 30 天抽取产出 / 确认 / 过期 / 被改写（磁盘现算） | `living_memory source=extract` |
 
 `due=true` 只看今天到期/该复核的条目。
 

@@ -90,6 +90,7 @@ export const CASES: Meta[] = [
   { id: "extract-parse-embedded-fence", title: "抽取解析：JSON 数组内嵌 ``` 不误剥 + parseCode 回归", seed: "empty" },
   { id: "extract-gold-loader-gate", title: "抽取夹具：expect.gate 缺失/非法报错 + 真实 37 案校验", seed: "empty" },
   { id: "extract-gate-replay-stats", title: "抽取闸回放：误杀率 / 闸期望不符 / pass 案被闸候选的纯函数口径", seed: "empty" },
+  { id: "extract-outcome-30d", title: "抽取产出：近 30 天抽取/确认/过期/被改写按磁盘统计", seed: "basic" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -1643,6 +1644,35 @@ async function body(id: string, home: string) {
       ok("pass 案被闸 1/10（candidates 为 normalize 后总数）", stats.passGated === 1 && stats.passCandidates === 10, `${stats.passGated}/${stats.passCandidates}`);
       return;
     }
+    case "extract-outcome-30d": {
+      const L = await load(home, AUTO_OFF);
+      const daysAgo = (d: number) => new Date(Date.now() - d * 86400e3).toISOString();
+      const src = "auto-extract 2026-12-01（test 模型抽取）";
+      writeEntry(home, { id: "20261201-000001-o1o1", kind: "decision", status: "confirmed", subject: "抽取产出甲", source: src, obtained_at: daysAgo(5), body: "窗口内确认的抽取正文。" });
+      writeEntry(home, { id: "20261201-000002-o2o2", kind: "preference", status: "inference", subject: "抽取产出乙", source: src, obtained_at: daysAgo(5), body: "窗口内待确认的抽取正文。" });
+      writeEntry(home, { id: "20261201-000003-o3o3", kind: "decision", status: "superseded", subject: "抽取产出丙", source: src, obtained_at: daysAgo(5), body: "窗口内被改写的抽取正文。" });
+      writeEntry(home, { id: "20261201-000004-o4o4", kind: "decision", status: "confirmed", subject: "窗口外抽取", source: src, obtained_at: daysAgo(60), body: "窗口外的抽取正文。" });
+      writeEntry(home, {
+        id: "20261201-000005-o5o5",
+        kind: "decision",
+        status: "confirmed",
+        subject: "派生更正",
+        source: "auto-extract 2026-11-20（test 模型抽取） → 纠正于 2026-12-01",
+        obtained_at: daysAgo(5),
+        body: "人写更正正文。",
+      });
+      writeEntry(home, { id: "20261201-000006-o6o6", kind: "decision", status: "expired", subject: "已过期抽取", source: src, obtained_at: daysAgo(5), body: "已过期的抽取正文。" });
+      fs.renameSync(path.join(mem(home), "entries/20261201-000006-o6o6.md"), path.join(mem(home), "expired/20261201-000006-o6o6.md"));
+      writeEntry(home, { id: "20261201-000007-o7o7", kind: "decision", status: "confirmed", subject: "非抽取来源", source: "fixture", obtained_at: daysAgo(5), body: "非抽取来源正文。" });
+      const t = out(await L.call("living_memory", { source: "extract" }));
+      ok(
+        "近 30 天抽取产出/确认/过期/被改写按磁盘统计",
+        t.includes("近 30 天：抽取 4 条 · 已确认 1 条（含 auto-fact） · 已过期 1 条 · 被改写 1 条"),
+        t.split("\n").find((l) => l.startsWith("近 30 天：")),
+      );
+      ok("产出统计排在 gate 行之后", t.indexOf("gate：") >= 0 && t.indexOf("gate：") < t.indexOf("近 30 天："), `${t.indexOf("gate：")}/${t.indexOf("近 30 天：")}`);
+      return;
+    }
     case "extract-gate-health": {
       const L = await load(home, AUTO_OFF);
       const hoursAgo = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
@@ -1664,6 +1694,7 @@ async function body(id: string, home: string) {
       ok("畸形台账行只丢该行，不拖垮整段输出", t.includes("台账共 3 条"), t.match(/台账共 \d+ 条/)?.[0]);
       ok("缺 mode 的旧行按形状校验丢弃", !t.includes("缺 mode 的旧行"), t.split("\n").slice(-2).join(" | ").slice(0, 100));
       ok("列出最近 5 条正文摘要", t.includes("禁 git add -A") && t.includes("早先承诺"), t.split("\n").slice(-3).join(" | ").slice(0, 120));
+      ok("无抽取条目时给零产出文案", t.includes("近 30 天：无抽取产出"), t.split("\n").find((l) => l.startsWith("近 30 天：")));
       return;
     }
     default:

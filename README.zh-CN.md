@@ -81,7 +81,7 @@ pi install /path/to/pi-living-memory
 | `lint` | 冲突/重复自检 + **结构问题**：同 subject 的活动条目按正文 bigram Jaccard 相似度分组；随后列出 frontmatter 结构错误（缺 id、非法 kind/status/日期/scope、同 id 多文件等），按 severity 排序，最多 20 条并给总数 |
 | `routing` | 分流审计：条目 ↔ summary 归属建议（工程实况类内容应迁 summary） |
 | `expired` | 归档区失效条目（只读，带 id 供 `restore` 取回） |
-| `extract` | 抽取器健康：近 7 天失败次数、按原因计数、明细片段、最近一次成功 |
+| `extract` | 抽取器健康：近 7 天失败次数、按原因计数、明细片段、最近一次成功；近 30 天抽取产出 / 已确认 / 已过期 / 被改写（磁盘现算，删除的条目不计） |
 
 ### `living_memory_update`（治理）
 
@@ -205,7 +205,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（79 用例 / 378 断言，约 5s）
+bun tests/run.ts            # 全部（80 用例 / 381 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

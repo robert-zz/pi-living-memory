@@ -392,6 +392,32 @@ export function recordExtractionGates(gated: ExtractionGateHit[], trigger: strin
   }
 }
 
+/** 近 N 天抽取产出与治理结果（磁盘现算，不落盘、不缓存） */
+export type ExtractOutcome30d = { cohort: number; confirmed: number; superseded: number; expired: number };
+
+/**
+ * 从条目磁盘统计近 N 天抽取产出与治理结果：source 以 auto-extract 开头、obtained_at 在窗口内。
+ * supersede 派生出来的人写更正（source 含「→ 纠正于」）不算抽取产出；
+ * confirmed 包含 confidence > 0.85 的 auto-fact 自动转正（条目字段无法区分人工确认）；
+ * expired 是「产出日在窗口内、现已过期」，不是「窗口内过期」。
+ */
+export function extractOutcome30d(days = 30): ExtractOutcome30d {
+  const since = clock.now() - days * 86400e3;
+  const entries = [...entryStore.listFull(), ...(entryStore.listExpired() ?? [])];
+  const out: ExtractOutcome30d = { cohort: 0, confirmed: 0, superseded: 0, expired: 0 };
+  for (const { meta } of entries) {
+    const source = meta.source ?? "";
+    if (!source.startsWith("auto-extract") || source.includes("→ 纠正于")) continue;
+    const t = Date.parse(meta.obtained_at ?? "");
+    if (!Number.isFinite(t) || t < since) continue;
+    out.cohort++;
+    if (meta.status === "confirmed") out.confirmed++;
+    else if (meta.status === "superseded") out.superseded++;
+    else if (meta.status === "expired") out.expired++;
+  }
+  return out;
+}
+
 /** source=extract 追加段：近 7 日被闸条数（enforce/shadow）+ 原因分布 + 最近 5 条正文摘要 */
 function gateHealthText(): string {
   const rows = extractGateRows();
@@ -412,8 +438,14 @@ function gateHealthText(): string {
     .slice(-5)
     .reverse()
     .map((r) => `· ${r.ts.slice(5, 16).replace("T", " ")} ${r.reason} — ${r.body}`);
+  const outcome = extractOutcome30d();
+  const outcomeLine =
+    outcome.cohort > 0
+      ? `近 30 天：抽取 ${outcome.cohort} 条 · 已确认 ${outcome.confirmed} 条（含 auto-fact） · 已过期 ${outcome.expired} 条 · 被改写 ${outcome.superseded} 条`
+      : "近 30 天：无抽取产出";
   return [
     `gate：近 7 天被闸 ${week.length} 条（${modes}${counts ? `；${counts}` : ""}），台账共 ${rows.length} 条（上限 ${EXTRACT_GATE_KEEP}）`,
+    outcomeLine,
     ...recent,
   ].join("\n");
 }
