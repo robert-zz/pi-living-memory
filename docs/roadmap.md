@@ -28,7 +28,7 @@ flowchart LR
 | 高置信与证据驱动自动转正；relation / needs-confirm 永久排除 | ✅ |
 | 模块化拆分，依赖单向无环，模块顶层零 IO | ✅ |
 | npm 发布、GitHub Actions、包内 docs | ✅ |
-| 回归测试 75 用例 / 356 断言 | ✅ |
+| 回归测试 79 用例 / 378 断言 | ✅ |
 
 ## v0.2.x — 召回质量基线与工程补齐
 
@@ -45,9 +45,9 @@ flowchart LR
 
 每次检索改动记录 `Recall@K`、答案正确率、检索耗时、读盘字节数、注入字符/token 数。该基准与行为测试分工：**行为测试证明实现未变，召回基准证明答案找得准。**
 
-**落地（已完成）**：`benchmarks/questions.jsonl` 56 题（覆盖上述六类）· `benchmarks/baseline.json` 246 候选 · Recall@3 0.8800 / Recall@5 0.9300 / MRR@3 0.8400；`benchmarks/run.ts` 输出 Recall@K、MRR@3、拒答准确率、检索耗时、读盘字节与注入字符，并以 Recall@3 相对基线退化 ≥5%、拒答相对基线 −5pp 作门禁。
+**落地（已完成）**：`benchmarks/questions.jsonl` 70 题（覆盖上述六类）· `benchmarks/baseline.json` 246 候选 · Recall@3 0.8800 / Recall@5 0.9300 / MRR@3 0.8400；`benchmarks/run.ts` 输出 Recall@K、MRR@3、拒答准确率、检索耗时、读盘字节与注入字符，并以 Recall@3 相对基线退化 ≥5%、拒答相对基线 −5pp 作门禁。
 
-**提取质量另建金标准（已完成）**：从脱敏真实会话整理「应记 / 不应记 / 应 supersede / 应 expire」样本，记录准确率、自指或过程性噪声率、重复率与待确认占比。先将抽取决策整理为**不依赖 pi 事件回调的纯函数**，事件层只负责提供文本与调度；该基准同时服务「按 scope 定制抽取策略」（见「下一版本（未发布）」），跨 harness 不是前置目标。落地：`benchmarks/extract-gold.jsonl` 32 案 + `bun benchmarks/run.ts --extract` 回放（解析 / 归一 / 冲突 / 配额，不联网、报告型、不进发布门禁）。
+**提取质量另建金标准（已完成）**：从脱敏真实会话整理「应记 / 不应记 / 应 supersede / 应 expire」样本，记录准确率、自指或过程性噪声率、重复率与待确认占比。先将抽取决策整理为**不依赖 pi 事件回调的纯函数**，事件层只负责提供文本与调度；该基准同时服务「按 scope 定制抽取策略」（见「下一版本（未发布）」），跨 harness 不是前置目标。落地：`benchmarks/extract-gold.jsonl` 37 案 + `bun benchmarks/run.ts --extract` 回放（解析 / 归一 / 硬闸 / 冲突 / 配额，不联网、报告型、不进发布门禁）。
 
 ### 2. 质量与成本可观测
 
@@ -78,9 +78,10 @@ flowchart LR
 
 ### 2. 召回与抽取基准（已完成）
 
-- `benchmarks/questions.jsonl` 56 题真实召回基准，`benchmarks/baseline.json` 246 候选，Recall@3 0.8800 / Recall@5 0.9300 / MRR@3 0.8400；
+- `benchmarks/questions.jsonl` 70 题真实召回基准，`benchmarks/baseline.json` 246 候选，Recall@3 0.8800 / Recall@5 0.9300 / MRR@3 0.8400；
 - 门禁（`benchmarks/run.ts`）：Recall@3 相对基线退化 ≥5%（`GATE_RELATIVE_DROP`）与拒答相对基线 −5pp（`GATE_REFUSAL_DROP`）阻断；`--update-baseline` 重录基线；
-- 抽取决策回放：`benchmarks/extract-gold.jsonl` 32 案，`bun benchmarks/run.ts --extract` 只测解析、归一、冲突与配额，不联网，报告型，不进发布门禁。
+- 抽取决策回放：`benchmarks/extract-gold.jsonl` 37 案，`bun benchmarks/run.ts --extract` 只测解析、归一、硬闸、冲突与配额，不联网，报告型，不进发布门禁。
+- 线上无被闸样本时，用 `bun benchmarks/run.ts --extract` 的离线回放给出误杀率与闸期望不符两项报告型指标，作为调紧/放松硬闸的判据。
 
 ## 下一版本（未发布）
 

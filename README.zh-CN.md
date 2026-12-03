@@ -205,7 +205,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（75 用例 / 356 断言，约 5s）
+bun tests/run.ts            # 全部（79 用例 / 378 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

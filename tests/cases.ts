@@ -86,6 +86,10 @@ export const CASES: Meta[] = [
   { id: "extract-gate-mode", title: "抽取硬闸：enforce 拦下 / shadow 只记录", seed: "empty" },
   { id: "extract-gate-ledger", title: "抽取硬闸：台账滚动保留 200 条", seed: "empty" },
   { id: "extract-gate-health", title: "抽取硬闸：source=extract 输出被闸统计", seed: "empty" },
+  { id: "extract-gate-replay-matrix", title: "抽取硬闸：回放矩阵（缺失/短/对不上/合法/hash/围栏）", seed: "empty" },
+  { id: "extract-parse-embedded-fence", title: "抽取解析：JSON 数组内嵌 ``` 不误剥 + parseCode 回归", seed: "empty" },
+  { id: "extract-gold-loader-gate", title: "抽取夹具：expect.gate 缺失/非法报错 + 真实 37 案校验", seed: "empty" },
+  { id: "extract-gate-replay-stats", title: "抽取闸回放：误杀率 / 闸期望不符 / pass 案被闸候选的纯函数口径", seed: "empty" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -1523,6 +1527,120 @@ async function body(id: string, home: string) {
         [...emojiRow.body].length === 120 && [...emojiRow.quote].length === 60 && !/[\uD800-\uDBFF]$/.test(emojiRow.body),
         `${[...emojiRow.body].length}/${[...emojiRow.quote].length}`,
       );
+      return;
+    }
+    case "extract-gate-replay-matrix": {
+      const { applyExtractionGate } = await import("./under-test/src/extract.ts");
+      const user = "以后周报先写结论，再列数据，最后给风险。";
+      const candidates = [
+        { kind: "preference", subject: "缺引文", body: "周报先写结论", confidence: 0.9 },
+        { kind: "preference", subject: "短引文", body: "周报先写结论", confidence: 0.9, quote: "先写结论，" },
+        { kind: "preference", subject: "对不上", body: "周报先写结论", confidence: 0.9, quote: "今天下午三点开评审会" },
+        { kind: "preference", subject: "合法引文", body: "周报先写结论", confidence: 0.9, quote: "以后周报先写结论" },
+        { kind: "decision", subject: "hash 正文", body: "提交 0123456789abcdef0123456789abcdef01234567", confidence: 0.9, quote: "以后周报先写结论" },
+        { kind: "decision", subject: "围栏正文", body: "```json\n[]\n```", confidence: 0.9, quote: "以后周报先写结论" },
+      ];
+      const g = applyExtractionGate(candidates, user, "enforce");
+      const reasons = g.gated.map((x) => x.reason);
+      // gatedReasons 里 noise 与 unverified 混排：先按 reason 过滤，再数 unverified 条数。
+      const unverified = reasons.filter((r) => r === "unverified");
+      ok("quote 缺失 / 5 字 / 对不上 → 全 unverified", unverified.length === 3, JSON.stringify(reasons));
+      ok("合法 quote 放行", g.accepted.some((c) => c.subject === "合法引文"), JSON.stringify(g.accepted.map((c) => c.subject)));
+      ok("合法 quote + 40 位 hash → noise", g.gated.some((x) => x.candidate.subject === "hash 正文" && x.reason === "noise"), JSON.stringify(reasons));
+      ok("合法 quote + 代码围栏 → noise", g.gated.some((x) => x.candidate.subject === "围栏正文" && x.reason === "noise"), JSON.stringify(reasons));
+      ok("矩阵 6 条：5 拦 1 放", g.gated.length === 5 && g.accepted.length === 1, `${g.gated.length}/${g.accepted.length}`);
+      return;
+    }
+    case "extract-parse-embedded-fence": {
+      const { applyExtractionGate, normalizeExtractionItems, parseExtractionOutput } = await import("./under-test/src/extract.ts");
+      const user = "以后把代码片段贴在记忆里，方便翻。";
+      const raw =
+        '[{"kind":"preference","subject":"用户代码片段","text":"```ts\\nconst x = 1\\n```","confidence":0.9,"quote":"以后把代码片段贴在记忆里"}]';
+      const parsed = parseExtractionOutput(raw);
+      const normalized = parsed.ok ? normalizeExtractionItems(parsed.value) : { candidates: [], skipped: [] };
+      ok(
+        "JSON 数组内嵌 ``` 正文可解析",
+        parsed.ok && normalized.candidates.length === 1 && normalized.candidates[0]?.body === "```ts\nconst x = 1\n```",
+        parsed.ok ? JSON.stringify(normalized.candidates.map((c) => c.body)) : parsed.code,
+      );
+      const g = applyExtractionGate(normalized.candidates, user, "enforce");
+      ok("内嵌 ``` 正文经闸 → noise", g.gated.length === 1 && g.gated[0]?.reason === "noise", JSON.stringify(g.gated.map((h) => h.reason)));
+      const plain = parseExtractionOutput("本轮没有可抽取的长期记忆。");
+      ok("纯文字 → no-json", !plain.ok && plain.code === "no-json", plain.ok ? "ok" : plain.code);
+      const nonArray = parseExtractionOutput('{"a":1}');
+      ok("合法 JSON 但不是数组 → 仍走兜底路径 no-json", !nonArray.ok && nonArray.code === "no-json", nonArray.ok ? "ok" : nonArray.code);
+      const outerFence = parseExtractionOutput("```json\n" + raw + "\n```");
+      const outerNormalized = outerFence.ok ? normalizeExtractionItems(outerFence.value) : { candidates: [], skipped: [] };
+      ok(
+        "外层 ```json 围栏 + 内嵌 ``` 正文 → 1 个候选且 body 完整",
+        outerFence.ok && outerNormalized.candidates.length === 1 && outerNormalized.candidates[0]?.body === "```ts\nconst x = 1\n```",
+        outerFence.ok ? JSON.stringify(outerNormalized.candidates.map((c) => c.body)) : outerFence.code,
+      );
+      const truncated = parseExtractionOutput('[{"kind":"preference","subject":"发布通知措辞","text":"发布通知用主动语态","confidence":0.9]');
+      ok("截断数组 → parse-failed", !truncated.ok && truncated.code === "parse-failed", truncated.ok ? "ok" : truncated.code);
+      return;
+    }
+    case "extract-gold-loader-gate": {
+      const { loadExtractGold } = await import("../benchmarks/run.ts");
+      const dir = fs.mkdtempSync(path.join(home, "gold-"));
+      const base = {
+        family: "clean",
+        text: "（脱敏）用户确认周报模板：先写结论，再列数据，最后给风险。",
+        model_out: "[]",
+        existing_hint: null,
+        expect: { accepted: [], counts: { self_ref: 0, duplicate: 0, invalid: 0 }, conflicts: 0, auto_fact: 0 },
+      };
+      const valid = { ...base, id: "loader-ok", expect: { ...base.expect, gate: "pass" } };
+      const missing = { ...base, id: "loader-missing-gate" };
+      const invalid = { ...base, id: "loader-bad-gate", expect: { ...base.expect, gate: "bogus" } };
+      const write = (name: string, rows: unknown[]) => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+        return file;
+      };
+      const capture = (file: string) => {
+        try {
+          loadExtractGold(file);
+          return "";
+        } catch (e: any) {
+          return String(e?.message ?? e);
+        }
+      };
+      const missingErr = capture(write("missing.jsonl", [missing]));
+      const invalidErr = capture(write("invalid.jsonl", [invalid]));
+      const loaded = loadExtractGold(write("valid.jsonl", [valid]));
+      ok("缺 expect.gate → 报错带 文件:行号（id）", missingErr.includes(":1（loader-missing-gate）") && missingErr.includes("expect.gate"), missingErr);
+      ok("非法 expect.gate → 报错带 文件:行号（id）", invalidErr.includes(":1（loader-bad-gate）") && invalidErr.includes("bogus"), invalidErr);
+      ok("合法 expect.gate 正常加载", loaded.length === 1 && loaded[0]?.expect.gate === "pass", JSON.stringify(loaded.map((r) => r.expect.gate)));
+      const fixtureFile = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "benchmarks", "extract-gold.jsonl");
+      const fixtures = loadExtractGold(fixtureFile);
+      ok(
+        "真实夹具 37 案全部带合法 expect.gate",
+        fixtures.length === 37 && fixtures.every((r) => ["pass", "unverified", "noise"].includes(r.expect.gate)),
+        `${fixtures.length} 案：${["pass", "unverified", "noise"].map((g) => `${g} ${fixtures.filter((r) => r.expect.gate === g).length}`).join(" · ")}`,
+      );
+      ok("真实夹具 gate=pass 32 案", fixtures.filter((r) => r.expect.gate === "pass").length === 32, fixtures.filter((r) => r.expect.gate === "pass").length);
+      ok("真实夹具 gate=unverified 3 案", fixtures.filter((r) => r.expect.gate === "unverified").length === 3, fixtures.filter((r) => r.expect.gate === "unverified").length);
+      ok("真实夹具 gate=noise 2 案", fixtures.filter((r) => r.expect.gate === "noise").length === 2, fixtures.filter((r) => r.expect.gate === "noise").length);
+      return;
+    }
+    case "extract-gate-replay-stats": {
+      const { gateReplayStats } = await import("../benchmarks/run.ts");
+      const cases: Parameters<typeof gateReplayStats>[0] = [
+        { gate: "pass", creates: 5, keptAcceptedBefore: 5, keptAcceptedAfter: 3, gated: 1, candidates: 6 },
+        { gate: "pass", creates: 4, keptAcceptedBefore: 4, keptAcceptedAfter: 4, gated: 0, candidates: 4 },
+        { gate: "unverified", creates: 1, keptAcceptedBefore: 1, keptAcceptedAfter: 0, gated: 0, candidates: 1 },
+        { gate: "noise", creates: 1, keptAcceptedBefore: 1, keptAcceptedAfter: 0, gated: 1, candidates: 1 },
+      ];
+      const stats = gateReplayStats(cases);
+      ok("pass 案 creates 5→3 计误杀 2、4→4 不增", stats.miskilled === 2, stats.miskilled);
+      ok("pass 案 creates 合计 9", stats.passCreates === 9, stats.passCreates);
+      ok(
+        "unverified 案未命中 → 闸期望不符 1/2、noise 命中不增",
+        stats.gateExpectMisses === 1 && stats.gateExpectCases === 2,
+        `${stats.gateExpectMisses}/${stats.gateExpectCases}`,
+      );
+      ok("pass 案被闸 1/10（candidates 为 normalize 后总数）", stats.passGated === 1 && stats.passCandidates === 10, `${stats.passGated}/${stats.passCandidates}`);
       return;
     }
     case "extract-gate-health": {

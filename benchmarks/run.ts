@@ -38,7 +38,7 @@ const ROOT = path.dirname(HERE);
 const QUESTIONS_FILE = path.join(HERE, "questions.jsonl");
 const BASELINE_FILE = path.join(HERE, "baseline.json");
 const EXTRACT_GOLD_FILE = path.join(HERE, "extract-gold.jsonl");
-const EXTRACT_FAMILIES = ["clean", "self-ref", "duplicate", "over-quota", "invalid-field", "parse-failure", "conflict-with-existing"] as const;
+const EXTRACT_FAMILIES = ["clean", "self-ref", "duplicate", "over-quota", "invalid-field", "parse-failure", "conflict-with-existing", "gate-unverified", "gate-noise"] as const;
 /** 默认库：在改 HOME 之前取，之后的 os.homedir() 指向临时快照 */
 const DEFAULT_MEMORY = path.join(nodeOs.homedir(), ".pi", "agent", "memory");
 
@@ -225,6 +225,11 @@ function fmt(n: number): string {
   return n.toFixed(4);
 }
 
+/** 闸指标百分比：分母 0 时打 n/a，不伪造 0% */
+function pct(num: number, den: number): string {
+  return den ? `${((num / den) * 100).toFixed(1)}%` : "n/a";
+}
+
 function printReport(
   m: Metrics,
   ctx: { origin: string; indexCount: number; liveCount: number; candidateCount: number; rcharBytes: number | null },
@@ -344,6 +349,9 @@ function readBaseline(file: string): Baseline | null {
 const EXTRACT_FIELDS = ["accepted", "self_ref", "duplicate", "invalid", "conflicts", "auto_fact"] as const;
 type ExtractField = (typeof EXTRACT_FIELDS)[number];
 
+const EXTRACT_GATE_EXPECTS = ["pass", "unverified", "noise"] as const;
+type ExtractGateExpect = (typeof EXTRACT_GATE_EXPECTS)[number];
+
 type ExtractGoldCase = {
   id: string;
   family: string;
@@ -355,6 +363,8 @@ type ExtractGoldCase = {
     counts: { self_ref: number; duplicate: number; invalid: number };
     conflicts: number;
     auto_fact: number;
+    /** 闸回放期望：pass=路径 A 的 create 必须放行；unverified/noise=实际 gatedReasons 必须含该原因 */
+    gate: ExtractGateExpect;
   };
 };
 
@@ -366,7 +376,7 @@ type ExtractGateStats = {
   gatedReasons: Record<ExtractionGateReason, number>;
 };
 
-/** 只收录被闸用例：droppedAccepted 是路径 A 本会 create、但因闸被拦下的候选 */
+/** 只收录被闸用例：droppedAccepted 是路径 A 本会 create、但因闸被拦下的候选（按候选对象引用匹配，同 kind/subject 不同 body 不误计） */
 type ExtractGateDelta = {
   id: string;
   gatedReasons: ExtractionGateReason[];
@@ -410,7 +420,7 @@ type ExtractCaseResult = {
 };
 
 /** 抽取值是 JSONL，不是数组包：逐行校验结构，坏行带 文件:行号 直接报错 */
-function loadExtractGold(file: string): ExtractGoldCase[] {
+export function loadExtractGold(file: string): ExtractGoldCase[] {
   if (!fs.existsSync(file)) throw new Error(`抽取夹具不存在：${file}`);
   const lines = fs
     .readFileSync(file, "utf8")
@@ -451,7 +461,11 @@ function loadExtractGold(file: string): ExtractGoldCase[] {
     const auto_fact = Number(rawExpect?.auto_fact);
     if (!Number.isInteger(conflicts) || conflicts < 0 || !Number.isInteger(auto_fact) || auto_fact < 0)
       throw new Error(`${file}:${i + 1}（${id}）expect.conflicts / auto_fact 必须是非负整数`);
-    return { id, family, text, model_out: row.model_out, existing_hint, expect: { accepted, counts, conflicts, auto_fact } };
+    const rawGate = rawExpect?.gate;
+    if (typeof rawGate !== "string" || !(EXTRACT_GATE_EXPECTS as readonly string[]).includes(rawGate))
+      throw new Error(`${file}:${i + 1}（${id}）expect.gate 缺失或非法（${String(rawGate)}）；允许 ${EXTRACT_GATE_EXPECTS.join(" / ")}`);
+    const gate = rawGate as ExtractGateExpect;
+    return { id, family, text, model_out: row.model_out, existing_hint, expect: { accepted, counts, conflicts, auto_fact, gate } };
   });
 }
 
@@ -529,11 +543,14 @@ function runExtractCase(
     );
     const keptAcceptedAfter = afterGateDecisions.filter((d) => d.verdict === "create").length;
     if (gate.gated.length > 0) {
-      const gatedKeys = new Set(gate.gated.map((hit) => acceptedKey(hit.candidate)));
+      // 用候选对象引用匹配：同批同 kind/subject 不同 body 的并存候选不会互相误计
+      const gatedCandidates = new Set(gate.gated.map((hit) => hit.candidate));
       gateDelta = {
         id: gold.id,
         gatedReasons: gate.gated.map((hit) => hit.reason),
-        droppedAccepted: observed.accepted.filter((p) => gatedKeys.has(acceptedKey(p))),
+        droppedAccepted: decisions
+          .filter((d) => d.verdict === "create" && gatedCandidates.has(d.candidate))
+          .map((d) => ({ kind: d.candidate.kind, subject: d.candidate.subject })),
         keptAcceptedBefore: observed.accepted.length,
         keptAcceptedAfter,
       };
@@ -577,7 +594,53 @@ function locateExtractField(field: ExtractField): string {
   }
 }
 
-/** 墙钟分档：六项指标要能连跑两次逐字相同，精确毫秒只放在指标段外的参考行 */
+/** 闸回放两项指标的纯函数输入：pass 案的 gated 是全部被闸条数；非 pass 案的 gated 只传命中期望 reason 的条数 */
+export type GateReplayCase = {
+  gate: ExtractGateExpect;
+  creates: number;
+  keptAcceptedBefore: number;
+  keptAcceptedAfter: number;
+  gated: number;
+  candidates: number;
+};
+
+export type GateReplayStats = {
+  miskilled: number;
+  passCreates: number;
+  gateExpectMisses: number;
+  gateExpectCases: number;
+  passGated: number;
+  passCandidates: number;
+};
+
+/**
+ * 误杀率只算 expect.gate=pass 的案：分子按 create 条数差（keptAcceptedBefore - keptAcceptedAfter），
+ * 避免同 kind/subject 重复 key 高估；非 pass 案是故意让闸拦下的对照组，只计「期望 reason 是否命中」。
+ */
+export function gateReplayStats(cases: GateReplayCase[]): GateReplayStats {
+  const stats: GateReplayStats = {
+    miskilled: 0,
+    passCreates: 0,
+    gateExpectMisses: 0,
+    gateExpectCases: 0,
+    passGated: 0,
+    passCandidates: 0,
+  };
+  for (const c of cases) {
+    if (c.gate === "pass") {
+      stats.passCreates += c.creates;
+      stats.miskilled += c.keptAcceptedBefore - c.keptAcceptedAfter;
+      stats.passGated += c.gated;
+      stats.passCandidates += c.candidates;
+    } else {
+      stats.gateExpectCases++;
+      if (c.gated === 0) stats.gateExpectMisses++;
+    }
+  }
+  return stats;
+}
+
+/** 墙钟分档：各项指标要能连跑两次逐字相同，精确毫秒只放在指标段外的参考行 */
 function latencyBucket(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0 ms/案";
   if (ms < 1) return "<1 ms/案";
@@ -618,6 +681,18 @@ function printExtractReport(
   const gatedCases = results.filter((r) => r.observed.afterGate.gated > 0);
   const deltaCases = results.filter((r) => (r.gateDelta?.droppedAccepted.length ?? 0) > 0);
   const droppedCount = results.reduce((s, r) => s + (r.gateDelta?.droppedAccepted.length ?? 0), 0);
+  // 两项闸指标只在这里组装输入，算术交给 gateReplayStats（tests 里直接锁口径）
+  const gateReplay = gateReplayStats(
+    results.map((r) => ({
+      gate: r.gold.expect.gate,
+      creates: r.observed.creates,
+      keptAcceptedBefore: r.gateDelta?.keptAcceptedBefore ?? 0,
+      keptAcceptedAfter: r.gateDelta?.keptAcceptedAfter ?? 0,
+      // non-pass 案按 reason 级判定：只数命中期望 reason 的条数；pass 案数全部被闸条数
+      gated: r.gold.expect.gate === "pass" ? r.observed.afterGate.gated : r.observed.afterGate.gatedReasons[r.gold.expect.gate],
+      candidates: r.observed.afterGate.candidatesBefore,
+    })),
+  );
 
   console.log("\n=== pi-living-memory 抽取决策回放 ===");
   console.log(`fixtures：${path.relative(ROOT, EXTRACT_GOLD_FILE)} · ${n} 案（${EXTRACT_FAMILIES.length} 类） · 记忆库：${ctx.origin}（快照条目 ${ctx.entryCount}）`);
@@ -632,7 +707,7 @@ function printExtractReport(
   console.log(`  自指噪声率       ${fmt(modelCandidates ? selfRefs / modelCandidates : 0)}（${selfRefs}/${modelCandidates} 个模型候选）`);
   console.log(`  重复率           ${fmt(modelCandidates ? duplicates / modelCandidates : 0)}（${duplicates}/${modelCandidates}）`);
   console.log(`  待确认占比       ${fmt(creates ? (creates - autoFacts) / creates : 0)}（${creates - autoFacts}/${creates} 条 create 未达 auto-fact）`);
-  console.log(`  平均耗时         ${latencyBucket(meanMs)}（分档口径，保证六项指标可逐字复现）`);
+  console.log(`  平均耗时         ${latencyBucket(meanMs)}（分档口径，保证指标可逐字复现）`);
 
   console.log("\n按 family");
   console.log("  family                  n   全字段命中  解析失败");
@@ -653,6 +728,15 @@ function printExtractReport(
     `cases=${n} · 闸前候选 ${gateBefore} · 被闸 ${gateGated}（unverified ${gateUnverified} · noise ${gateNoise}） · 闸后 accepted ${gateAccepted}`,
   );
   console.log(`闸改变结果 ${deltaCases.length} 案 · droppedAccepted ${droppedCount} 条（路径 A 本会 create、被闸拦下）`);
+  console.log(
+    `${gateReplay.miskilled > 0 ? "GATE MISKILL" : "PASS"} 误杀 ${gateReplay.miskilled}/${gateReplay.passCreates}（${pct(gateReplay.miskilled, gateReplay.passCreates)}）`,
+  );
+  console.log(
+    `${gateReplay.gateExpectMisses > 0 ? "GATE UNDER-BLOCK" : "PASS"} 闸期望不符 ${gateReplay.gateExpectMisses}/${gateReplay.gateExpectCases}（${pct(gateReplay.gateExpectMisses, gateReplay.gateExpectCases)}）`,
+  );
+  console.log(
+    `pass 案被闸候选 ${gateReplay.passGated}/${gateReplay.passCandidates}（${pct(gateReplay.passGated, gateReplay.passCandidates)}）（M=pass 案 normalize 后候选总数，N=其中被闸条数）`,
+  );
   if (gatedCases.length) {
     console.log("命中用例（reasons=闸命中构成；keptAccepted 为路径 A → 闸后 accepted 的 create 数）");
     for (const r of gatedCases) {
@@ -665,7 +749,6 @@ function printExtractReport(
     console.log("（本轮回放无候选被闸）");
   }
   console.log("（闸回放为报告型指标，不进发布门禁；门禁仍只覆盖召回与拒答）");
-  console.log("（注：金标 fixtures 的 model_out 无 quote 字段，enforce 回放必然全 unverified；该段只用于验证闸接线，不代表生产抽取质量）");
 
   const bad = results.filter((r) => r.mismatches.length);
   console.log(`\n逐案失败（${bad.length || "无"}）`);
@@ -910,7 +993,9 @@ async function main() {
   }
 }
 
-main().catch((e: any) => {
-  console.error(`基准运行失败：${e?.message ?? e}`);
-  process.exitCode = 1;
-});
+if (import.meta.main) {
+  main().catch((e: any) => {
+    console.error(`基准运行失败：${e?.message ?? e}`);
+    process.exitCode = 1;
+  });
+}

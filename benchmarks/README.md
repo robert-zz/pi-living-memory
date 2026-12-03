@@ -2,13 +2,13 @@
 
 回答「这次改动有没有把真实提问的检索变差」——只评检索，不做全自动答案判定。
 70 条真实提问的 `gold` 是期望命中的条目 id；答案对不对由人工抽检校准（见文末）。
-另含 `--extract` 抽取决策回放：只测「解析 → 归一 → 冲突/配额」这层，不联网、报告型、不进发布门禁（见文末）。
+另含 `--extract` 抽取决策回放：只测「解析 → 归一 → 硬闸 → 冲突/配额」这层，不联网、报告型、不进发布门禁（见文末）。
 
 ```
 benchmarks/
   questions.jsonl     # 70 题：{id, q, cat, scope, gold}；gold=[] 表示 absent（20 题，库里没有）
   questions-retired.jsonl  # 3 题：退役金标原行 + retired_at / retire_reason
-  extract-gold.jsonl  # 32 条抽取回放夹具：model_out + expect（录制样本，脱敏）
+  extract-gold.jsonl  # 37 条抽取回放夹具：model_out + expect（录制样本，脱敏）
   run.ts              # 跑分 + 自检 + 基线门禁（--extract 走抽取回放）
   baseline.json       # 发布门禁基线（--update-baseline 生成）
   README.md
@@ -144,19 +144,19 @@ S3 空操作：`extensions/src/manifest.ts:131` 的索引词元即 `tokensOf(sub
 
 ## 抽取决策回放（--extract，报告型，不进发布门禁）
 
-只跑三段纯函数：`parseExtractionOutput` → `normalizeExtractionItems` → `decideExtractionBatch`；
+只跑四段纯函数：`parseExtractionOutput` → `normalizeExtractionItems` → `applyExtractionGate` → `decideExtractionBatch`（解析 → 归一 → 硬闸 → 决策，另计 `autoFactable`）；
 `findConflicting` 注入临时 HOME 快照库的 `entryStore.findConflicting`（同召回基准的只读保证，原库零写入）。
 不调用模型、不联网。
 
 ### 为什么用录制回放
 
-- **确定性**：同一份 fixtures + 同一库快照，六项指标逐字复现，可以进 CI；真调模型会带温度和采样抖动，回归信号会被模型噪声淹没。
-- **不烧模型**：一次跑 32 案，真调模型既慢又花钱；回放只考「模型回包之后，我们这一层判断得对不对」。
-- **责任边界清楚**：模型该抽什么由模型侧负责；本基准只回答解析、字段闸门、自指过滤、同批去重、配额、与既有条目的冲突分流是否正确。
+- **确定性**：同一份 fixtures + 同一库快照，各项指标逐字复现，可以进 CI；真调模型会带温度和采样抖动，回归信号会被模型噪声淹没。
+- **不烧模型**：一次跑 37 案，真调模型既慢又花钱；回放只考「模型回包之后，我们这一层判断得对不对」。
+- **责任边界清楚**：模型该抽什么由模型侧负责；本基准只回答解析、字段闸门、自指过滤、同批去重、配额、硬闸（`applyExtractionGate`：引文溯源 + 结构性垃圾）、与既有条目的冲突分流是否正确。
 
 模型侧漂移不能靠回放证明。`--extract-live` 只打印一行说明并退出 0（脚本不做任何网络调用）：需要在 pi 会话内按线上抽取器录制新回包，再与本目录 fixtures 人工比对。
 
-### 七类 family
+### 九类 family
 
 | family | 含义 | 条数 |
 | --- | --- | --- |
@@ -167,8 +167,10 @@ S3 空操作：`extensions/src/manifest.ts:131` 的索引词元即 `tokensOf(sub
 | `invalid-field` | 非法 kind / 空 subject / 空 body，逐条进 `invalid` skip | 4 |
 | `parse-failure` | `parse-failed`（坏 JSON）/ `no-json`（找不到数组）/ `empty-response`（空回包）三种分支各一条；`accepted`、skip、conflict、auto_fact 全为 0 | 3 |
 | `conflict-with-existing` | `existing_hint` 指向库中真实条目；同 kind+subject 且正文相似时判 `conflict`，不新建条目 | 4 |
+| `gate-unverified` | 故意应被闸的负控：引文缺失 / 不足 6 字 / 对不上用户原话，应判 `unverified`；`expect.accepted` 走闸前口径（闸不改写路径 A 的金标） | 3 |
+| `gate-noise` | 故意应被闸的负控：引文合法但正文含 40 位 commit hash / 代码围栏，应判 `noise`；`expect.accepted` 走闸前口径 | 2 |
 
-### 指标定义（六项 + 字段级拆分）
+### 指标定义（八项 + 字段级拆分）
 
 | 指标 | 口径 |
 | --- | --- |
@@ -178,9 +180,11 @@ S3 空操作：`extensions/src/manifest.ts:131` 的索引词元即 `tokensOf(sub
 | 自指噪声率 | `normalizeExtractionItems` 的 `self-ref` skip 数 / 模型给出的候选数（`model_out` 数组长度；解析失败按 0） |
 | 重复率 | `duplicate` skip 数 / 同上分母 |
 | 待确认占比 | create 中未达 auto-fact 门槛的条数 / create 总数；门槛走线上 `autoFactable(kind, confidence, "advice-only")`（默认 0.85，relation 永不自动转事实） |
+| 误杀率 | `expect.gate==="pass"` 案里，路径 A 本会 create 却被闸拦下的条数 / 这些案的路径 A creates 总数（目标 0，报告型） |
+| 闸期望不符 | `expect.gate!=="pass"` 的案中，实际 `gatedReasons` 不含期望 reason 的案数 / 这类案总数（目标 0，报告型） |
 | 平均耗时 | `parse → normalize → decide` 的单案均值，按 `<1 / <10 / <100 / ≥100 ms` 分档；精确墙钟另起「墙钟参考（非指标）」行，每次运行会浮动，不参与确定性对比 |
 
-六项指标里「平均耗时」用分档而不是精确毫秒，是为了让连跑两次的指标段逐字相同；精确值只作诊断。
+各项指标里「平均耗时」用分档而不是精确毫秒，是为了让连跑两次的指标段逐字相同；精确值只作诊断。
 
 ### fixtures 的局限
 
@@ -188,6 +192,7 @@ S3 空操作：`extensions/src/manifest.ts:131` 的索引词元即 `tokensOf(sub
 - 回放只能证明「决策层对这批回包的处理」；模型侧漂移（该抽的没抽、措辞变了、JSON 结构变了）必须人工用 `--extract-live` 录制新回包后与 fixtures 对照。
 - `conflict-with-existing` 依赖默认库里的真实条目 id（`existing_hint`）。换库（`--memory`）或条目被删/改名时，该 case 会报 `conflicts` 不符——这是预期的夹具诊断，不是决策层回归。
 - 回放不写库：冲突 case 只走到 `decideExtractionBatch`，不执行 `runExtraction` 的 appendEvidence / put。
+- `gate-unverified` / `gate-noise` 5 条负控按**路径 A 闸前口径**计入逐案、字段级与「待确认占比」等既有指标，因此跨夹具版本比较只看「误杀率」「闸期望不符」，或比较时排除这两类；「误杀率」只衡量 create 损失，pass 案里被判 conflict 的候选若被闸，看新加的「pass 案被闸候选」一行。
 
 ### 隐私脱敏
 

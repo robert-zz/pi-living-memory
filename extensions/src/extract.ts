@@ -181,12 +181,30 @@ export type ParsedExtraction =
   | { ok: false; code: "empty-response" | "no-json" | "parse-failed"; detail: string };
 
 /**
- * 纯解析：空回包 → empty-response；剥 ```json 围栏后取首个 `[` 到末个 `]`，找不到 → no-json；
- * JSON.parse 抛错 → parse-failed。成功时 value 是 unknown：是不是数组、字段合不合法交给 normalize。
+ * 纯解析：空回包 → empty-response；先按原文整体 JSON.parse（数组内嵌 ``` 的正文不会被误当外层围栏剥掉），
+ * 再识别整段就是一个 ```json 外层围栏的回包（体内可再嵌正文围栏），剥壳后 parse；
+ * 都失败后兜底剥首个围栏、取首个 `[` 到末个 `]`，找不到 → no-json；JSON.parse 抛错 → parse-failed。
+ * 成功时 value 是 unknown：是不是数组、字段合不合法交给 normalize。
  */
 export function parseExtractionOutput(out: string): ParsedExtraction {
   const text = String(out ?? "");
   if (!text.trim()) return { ok: false, code: "empty-response", detail: "" };
+  try {
+    const direct: unknown = JSON.parse(text.trim());
+    if (Array.isArray(direct)) return { ok: true, value: direct };
+  } catch {
+    // 原文不是完整 JSON（如 ```json 围栏或前置说明），继续走宽松提取
+  }
+  // 外层围栏：必须整段被一对 ``` 包住；内容 parse 抛错 → parse-failed（与剥壳后 parse 失败同口径）
+  const outer = text.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
+  if (outer) {
+    try {
+      const inner: unknown = JSON.parse(outer[1]);
+      if (Array.isArray(inner)) return { ok: true, value: inner };
+    } catch {
+      return { ok: false, code: "parse-failed", detail: `JSON 解析失败：${outer[1].slice(0, 120)}` };
+    }
+  }
   let raw = text;
   const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (fence) raw = fence[1];
