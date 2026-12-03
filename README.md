@@ -154,8 +154,10 @@ Self-check: `living_memory source=lint`. Session-start hints also report structu
 Each turn's brief has a hard cap (`LIVING_MEMORY_BRIEF_MAX_CHARS`, 2400 characters by default), filled in the order due -> project facts -> pending -> global. The global tier puts **negative preferences (don't / never / avoid ...) first and tags them `[雷区]`**, one line at 130 characters, with the footer:
 
 ```
-活动 N · 到期 N · 待确认 N · 简报 M/T（N 条未显示） · 待办 N 项 · 注入 N 字符 · 召回 N 条
+活动 N · 到期 N · 待确认 N · 简报 M/T（N 条未显示） · 待办 N 项 · 待办到期 N 项 · 注入 N 字符 · 召回 N 条
 ```
+
+`待办到期 N 项` only appears when there are open todos due within the next 7 days.
 
 `注入 N 字符` is the length of the brief itself, **excluding these two stats**; the footer increment is fixed overhead and, like the header, is not charged to the tiered budget. `召回 N 条` only counts hits that actually made it past the budget.
 

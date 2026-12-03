@@ -398,18 +398,20 @@ export type ExtractOutcome30d = { cohort: number; confirmed: number; superseded:
 /**
  * 从条目磁盘统计近 N 天抽取产出与治理结果：source 以 auto-extract 开头、obtained_at 在窗口内。
  * supersede 派生出来的人写更正（source 含「→ 纠正于」）不算抽取产出；
- * confirmed 包含 confidence > 0.85 的 auto-fact 自动转正（条目字段无法区分人工确认）；
+ * confirmed 含 auto-fact 自动转正（confidence ≥ 门槛 0.85 或证据累积；条目字段无法区分人工确认）；
+ * obtained_at 必须落在 [since, now]：未来日期（时钟跳变/手改 frontmatter）不计入；
  * expired 是「产出日在窗口内、现已过期」，不是「窗口内过期」。
  */
 export function extractOutcome30d(days = 30): ExtractOutcome30d {
-  const since = clock.now() - days * 86400e3;
+  const now = clock.now();
+  const since = now - days * 86400e3;
   const entries = [...entryStore.listFull(), ...(entryStore.listExpired() ?? [])];
   const out: ExtractOutcome30d = { cohort: 0, confirmed: 0, superseded: 0, expired: 0 };
   for (const { meta } of entries) {
     const source = meta.source ?? "";
     if (!source.startsWith("auto-extract") || source.includes("→ 纠正于")) continue;
     const t = Date.parse(meta.obtained_at ?? "");
-    if (!Number.isFinite(t) || t < since) continue;
+    if (!Number.isFinite(t) || t < since || t > now) continue;
     out.cohort++;
     if (meta.status === "confirmed") out.confirmed++;
     else if (meta.status === "superseded") out.superseded++;

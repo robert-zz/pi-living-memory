@@ -198,11 +198,17 @@ async function body(id: string, home: string) {
         const r: any = await L.handlers.before_agent_start({ systemPrompt: "BASE", ...(prompt ? { prompt } : {}) }, ctx);
         return String(r?.systemPrompt ?? "");
       };
-      const base = await briefOf();
+      // 去掉测试 systemPrompt 的 BASE 前缀，只量追加的简报表本体
+      const base = (await briefOf()).slice("BASE".length);
       const chars = Number(base.match(/注入 (\d+) 字符/)?.[1] ?? NaN);
+      const stats = base.match(/ · 注入 \d+ 字符 · 召回 \d+ 条/)?.[0] ?? "";
       ok("页脚有注入字符数", /注入 \d+ 字符/.test(base), base.split("\n").at(-1));
       ok("无 query 时召回 0 条", /召回 0 条/.test(base), base.match(/召回 \d+ 条/)?.[0]);
-      ok("注入字符数 = 简报本块长度（不含两项统计）", Number.isFinite(chars) && base.length - chars <= 80, `${base.length} - ${chars} = ${base.length - chars}`);
+      ok(
+        "注入字符数 = 简报本块长度（不含两项统计）",
+        chars === base.length - stats.length,
+        `${base.length} - ${stats.length} = ${base.length - stats.length}`,
+      );
       const hit = await briefOf("注入字符校验");
       const hitChars = Number(hit.match(/注入 (\d+) 字符/)?.[1] ?? NaN);
       ok("命中 query 后召回 1-3 条", /召回 [1-3] 条/.test(hit), hit.match(/召回 \d+ 条/)?.[0]);
