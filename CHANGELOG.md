@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.2] - 2026-12-03
+
+观测补洞与解析健壮性：硬闸误杀率可离线量化，抽取产出与简报成本可观测，备份过期会提醒。
+
+### Added
+
+- **闸回放量化误杀率**：`benchmarks/extract-gold.jsonl` 32 → 37 案 / 9 类：新增 3 条引文不合法的故意负控（`gate-unverified`）与 2 条结构性垃圾负控（`gate-noise`）；`bun benchmarks/run.ts --extract` 新增两项报告型指标——「误杀率」（`expect.gate==="pass"` 的案里路径 A 本会 create、却被闸拦下的条数 / 这些案路径 A 的 creates 总数）与「闸期望不符」（`expect.gate!=="pass"` 的案中实际 `gatedReasons` 不含期望 reason 的案数 / 该类案总数），目标均为 0，不进发布门禁。实测误杀 0/36、闸期望不符 0/5，pass 案被闸候选 0/41。
+- **`source=extract` 近 30 天产出统计**：从磁盘 `entries/` + `expired/` 现算「抽取 N 条 · 已确认 M 条 · 已过期 K 条 · 被改写 J 条」；排除 supersede 派生的人写更正（`source` 含「→ 纠正于」），`已确认` 含 auto-fact 自动转正（条目字段分不出人工确认），不读会轮转的 `activity.log`，删除的条目不计。2026-12-03 真库实测：抽取 314 / 已确认 163 / 已过期 112 / 被改写 31（后三项随每日到期清理漂移）。
+- **简报页脚注入成本**：页脚追加 ` · 注入 N 字符 · 召回 N 条`；注入字符按简报表本体计算、不含这两项统计自身，召回条数只计真正通过预算进入简报的命中（`recallLineCounted` 返回 `{ line, count }`）。
+- **备份过期提醒**：最近一次合法备份 ≥7 天时，`session_start` 在既有提示汇总里加「上次备份 N 天前（action=backup 立即快照全库）」；年龄取合法备份包 `mtime` 的最大值（epoch，跨时区安全），坏时间戳跳过，不自动触发备份。
+
+### Fixed
+
+- **内嵌代码围栏不再误剥**：`parseExtractionOutput` 改为「先按原文 JSON 解析 → 再剥整段外层围栏（体内可再嵌正文围栏）→ 最后旧兜底」，修复「模型回包的 JSON 数组里某条正文含 ``` 时被当成外层围栏剥掉、整批判 `no-json`」；`empty-response` / `no-json` / `parse-failed` 三态语义不变，硬闸正则未改。
+- **未来 `obtained_at` 不计入统计**：近 30 天统计只收 `[since, now]` 内的产出时间，时钟跳变或手改 frontmatter 不再虚增抽取条数。
+- **坏/未来 `mtime` 不再算出两万天**：`lastBackupAgeDays` 跳过 `mtime <= 0` 与 `> now + 1 天` 的备份包，避免「上次备份 20000 天前」或负天数。
+
+### Documentation
+
+- README / README.zh-CN、`docs/guide.md`、`docs/architecture.md`、`docs/development.md`、`benchmarks/README.md`、`docs/roadmap.md` 同步页脚字段（README 模板补上既有的 `待办到期 N 项`）、`extract` 检索面、开屏提示清单、37 案金标与 82 用例 / 393 断言。
+
 ## [0.3.1] - 2026-12-01
 
 发布卫生与抽取精度：加载与闸计数可审计，工程实况不再落成个人条目，召回基线按新题集重锚。
