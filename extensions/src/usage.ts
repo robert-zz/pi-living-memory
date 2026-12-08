@@ -2,7 +2,7 @@
  * 召回使用记录：append-only 日志，只记「真的进了简报的召回命中」。
  * 不写条目：entryStore.put 会改目录戳让索引缓存失效，而索引正是每轮简报要读的路径；
  * 也不复用条目的 `evidence` 字段——那是抽取复现证据（供 promoteScore 算转正分），混进召回使用会污染转正判定。
- * 依赖图 L1：只 import config（时钟）与 paths。写只有 recordRecallUse，读只有 usageDaysAvailable / usedTimes。
+ * 依赖图 L1：只 import config（时钟）与 paths。写只有 recordRecallUse，读只有 usageDaysAvailable / usedTimes / usedTimesBatch。
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -80,21 +80,45 @@ export function usageDaysAvailable(): number {
   }
 }
 
-/** 窗口内该 id 被记入的次数：按「日期 + id」去重，同一天多次只算 1 */
-export function usedTimes(id: string, days = 90): number {
+/** 窗口内的使用记录：一行一批解析成「日期 + 被记 id」，读盘与解析只此一处（usedTimes / usedTimesBatch 共用） */
+function recallUses(days: number): Array<{ day: string; ids: string[] }> {
   try {
     const since = clock.now() - days * 86400e3;
-    const dates = new Set<string>();
+    const rows: Array<{ day: string; ids: string[] }> = [];
     for (const line of fs.readFileSync(USAGE_FILE, "utf8").split("\n")) {
       const m = line.match(/^\[([^\]]+)\] recall (.+)$/);
       if (!m) continue;
       const ts = Date.parse(m[1]);
       if (!Number.isFinite(ts) || ts < since) continue;
-      if (!m[2].split(/\s+/).includes(id)) continue;
-      dates.add(m[1].slice(0, 10));
+      rows.push({ day: m[1].slice(0, 10), ids: m[2].split(/\s+/) });
     }
-    return dates.size;
+    return rows;
   } catch {
-    return 0;
+    return [];
   }
+}
+
+/** 窗口内该 id 被记入的次数：按「日期 + id」去重，同一天多次只算 1 */
+export function usedTimes(id: string, days = 90): number {
+  const dates = new Set<string>();
+  for (const row of recallUses(days)) if (row.ids.includes(id)) dates.add(row.day);
+  return dates.size;
+}
+
+/** 一批 id 的 usedTimes：只读一次 usage.log，返回只含 count >= 1 的条目 */
+export function usedTimesBatch(ids: string[], days = 90): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (!ids.length) return counts;
+  const want = new Set(ids);
+  const dates = new Map<string, Set<string>>();
+  for (const row of recallUses(days)) {
+    for (const id of row.ids) {
+      if (!want.has(id)) continue;
+      const seen = dates.get(id) ?? new Set<string>();
+      seen.add(row.day);
+      dates.set(id, seen);
+    }
+  }
+  for (const [id, seen] of dates) counts.set(id, seen.size);
+  return counts;
 }

@@ -12,7 +12,7 @@ import { RECOVERY_DIR, newId } from "./paths";
 import { normText } from "./text";
 import { entryStore } from "./stores/entry-store";
 import { isDue, today } from "./time";
-import { usageDaysAvailable, usedTimes } from "./usage";
+import { usageDaysAvailable, usedTimesBatch } from "./usage";
 
 export function fmt(e: Entry, withBody = true): string {
   const m = e.meta;
@@ -123,7 +123,12 @@ export function autoRenewAlive(limit = 20, dry = true): { renewed: string[]; ski
   if (signalDays < AUTO_RENEW_SIGNAL_DAYS) return { renewed: [], skipped: 0, signalDays };
   // 先按索引行筛（不读正文）；只有真要续期的那几条才 get 出正文
   const due = entryStore.list().filter((e) => ACTIVE.has(e.meta.status) && isDue(e.meta));
-  const alive = due.filter((e) => usedTimes(e.id, AUTO_RENEW_WINDOW) >= AUTO_RENEW_MIN_DAYS);
+  // 批量读一次 usage.log：到期条目几十条时逐个读会把同一个文件翻几十遍
+  const uses = usedTimesBatch(
+    due.map((e) => e.id),
+    AUTO_RENEW_WINDOW,
+  );
+  const alive = due.filter((e) => (uses.get(e.id) ?? 0) >= AUTO_RENEW_MIN_DAYS);
   const skipped = due.length - alive.length;
   const target = alive.slice(0, limit);
   if (dry) return { renewed: target.map((e) => e.id), skipped, signalDays };

@@ -23,6 +23,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
   src/lifecycle.ts               confirm/supersede/expire/restore/purge
   src/documents.ts               todo 与 summary 的操作及锁包装
   src/triage.ts                  自动清理 + 自指判定正则
+  src/review.ts                  到期条目的建议动作与理由（due=true）
   src/search.ts                  检索面、lint/routing、按问题召回
   src/backup.ts                  全库 tar.gz 备份与按份数轮转（纯函数 selectBackupRotation）
   src/ops.ts                     **纯 re-export 兼容层**（12 行）
@@ -30,7 +31,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
   src/extract.ts                 自动抽取
 ```
 
-依赖按层单向：`config → text/paths → manifest → recall/stores → time/scope → lifecycle → evidence/triage → documents/search → ops → brief → extract → 壳`。每条 import 边指向更底层，DFS 检测无环。pi 用 jiti 加载扩展，相对 import 不带扩展名即可，**不需要打包步骤**。
+依赖按层单向：`config → text/paths → manifest → recall/stores → time/scope → lifecycle → evidence/triage → review → documents/search → ops → brief → extract → 壳`。每条 import 边指向更底层，DFS 检测无环。pi 用 jiti 加载扩展，相对 import 不带扩展名即可，**不需要打包步骤**。
 
 **`ops.ts` 只是兼容层**：壳 / brief / extract 历史上从 `./ops` 取 41+4+6 个符号，拆分时为免改 51 处 import 而保留桶文件。**新代码请直接 import 具体模块**（如 `from "./evidence"`），别再往桶里加依赖——桶存在的意义是让旧调用方不用动，不是让新代码继续模糊依赖。
 
@@ -39,7 +40,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
 ```bash
 cd /path/to/pi-living-memory
 # 改 extensions/ 下的代码
-bun tests/run.ts          # 84 用例 / 411 断言，跑在临时 HOME，不碰真库
+bun tests/run.ts          # 88 用例 / 429 断言，跑在临时 HOME，不碰真库
 bun run typecheck         # strict 类型门禁（需先跑 tests 生成 under-test）
 /reload                   # 包路径就是本目录，pi 重新读盘即生效
 git commit -am "..." && git tag v0.x.y
@@ -50,7 +51,7 @@ git commit -am "..." && git tag v0.x.y
 ## 类型门禁
 
 ```bash
-bun tests/run.ts          # 84 用例 / 411 断言；同时把源码复制成 tests/under-test/
+bun tests/run.ts          # 88 用例 / 429 断言；同时把源码复制成 tests/under-test/
 bun run typecheck         # tsc --noEmit（strict）；无输出即通过
 ```
 

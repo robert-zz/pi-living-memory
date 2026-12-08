@@ -55,7 +55,7 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 | `archive` | qmd 只读快照（旧 MEMORY/SCRATCHPAD/daily） | `living_memory source=archive query=软链` |
 | `extract` | 抽取器健康 + 近 30 天抽取产出 / 确认 / 过期 / 被改写（磁盘现算） | `living_memory source=extract` |
 
-`due=true` 只看今天到期/该复核的条目。
+`due=true` 只看今天到期/该复核的条目，且每条后面直接给建议动作与理由（`建议 renew` / `建议 expire` / `需人工确认`），一眼扫过就能批量拍板；建议只是建议，`expire` / `confirm` / `supersede` 仍要人来执行。`usage.log` 覆盖不足 7 天时一律只给「需人工确认」（冷启动的空数据不判）；`relation` 与 `needs-confirm` 永不自动排。
 
 ## 5. 治：`living_memory_update`
 

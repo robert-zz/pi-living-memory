@@ -1,6 +1,6 @@
 /**
  * 检索与自检：entries / todo / summary / archive 检索、零命中日志、冲突与 manifest lint、分流审计、召回候选行。
- * 依赖 config / paths / manifest / text / recall / time / scope / triage 与三个 store；模块顶层不做 IO。
+ * 依赖 config / paths / manifest / text / recall / review / time / scope / triage 与三个 store；模块顶层不做 IO。
  */
 
 import { spawnSync } from "node:child_process";
@@ -11,6 +11,7 @@ import { cfg, clock, refreshConfig } from "./config";
 import { ACTIVE, parseEntryWithIssues, type Entry, type EntryIndex, type ManifestIssue } from "./manifest";
 import { ENTRIES_DIR, MISS_FILE, ensureDirs, manifestFileLabel, withFileLockSync, writeAtomic } from "./paths";
 import { RECALL_STATUS, rankRecall } from "./recall";
+import { dueSoonCount, suggestDueActions, type DueAdvice } from "./review";
 import { inScope } from "./scope";
 import { bigrams, jaccard, normBody, normSubject } from "./text";
 import { SELF_REF_MARK } from "./triage";
@@ -100,6 +101,22 @@ function noteSearchMiss(q: string, cwd?: string, scope?: string): void {
   }
 }
 
+/** 建议动作的中文标签：只在 due=true 的渲染里出现 */
+function adviceLabel(action: DueAdvice["action"]): string {
+  return action === "renew" ? "建议 renew" : action === "expire" ? "建议 expire" : "需人工确认";
+}
+
+/** 建议分档统计段（只 due=true 用）：零建议项时不加括号段 */
+function adviceTally(rows: EntryIndex[], advice: Map<string, DueAdvice>): string {
+  const n = { renew: 0, expire: 0, manual: 0 };
+  for (const r of rows) {
+    const a = advice.get(r.id);
+    if (a) n[a.action]++;
+  }
+  const total = n.renew + n.expire + n.manual;
+  return total ? `（建议 renew ${n.renew} · 建议 expire ${n.expire} · 需人工 ${n.manual}）` : "";
+}
+
 /** entries 检索（工具与零命中日志共用）：元数据筛选走索引，只有全文匹配才装载正文 */
 export function searchEntries(q: string, p: EntrySearchParams, cwd?: string): string {
   let rows = entryStore.list();
@@ -121,17 +138,26 @@ export function searchEntries(q: string, p: EntrySearchParams, cwd?: string): st
   const lim = Math.min(p.limit ?? 30, 100);
   if (!rows.length) {
     if (q.length >= 2) noteSearchMiss(q, cwd, p.scope);
+    // due=true 空手时给「还有几条马上到期」——比一句「无匹配」有用
+    const soon = p.due ? dueSoonCount() : 0;
+    if (soon > 0) return `（当前无到期条目；另有 ${soon} 条 7 日内到期，届时在此给出建议）`;
     return "（无匹配条目）";
   }
+  // 建议只给 due=true 算：常规检索不该为它多付一次读盘
+  const advice = p.due ? suggestDueActions(rows) : new Map<string, DueAdvice>();
   const render = (r: EntryIndex) => {
     if (p.list) return `${r.id} ${r.meta.kind}/${r.meta.status} ${r.meta.subject}`;
     const tags = [r.meta.kind, r.meta.status, `scope=${r.meta.scope}`];
     if (r.meta.confidence) tags.push(`conf=${r.meta.confidence}`);
     if (r.meta.supersedes) tags.push(`supersedes=${r.meta.supersedes}`);
     if (ACTIVE.has(r.meta.status) && isDue(r.meta)) tags.push("DUE");
-    return `${r.id} [${tags.join(" · ")}] ${r.meta.subject}: ${r.title.replace(/\n/g, " ")}`;
+    const base = `${r.id} [${tags.join(" · ")}] ${r.meta.subject}: ${r.title.replace(/\n/g, " ")}`;
+    if (!p.due) return base;
+    const a = advice.get(r.id);
+    return a ? `${base}\n   → ${adviceLabel(a.action)}：${a.reason}` : base;
   };
-  return `共 ${rows.length} 条${p.status ? "" : `（活动 ${rows.filter((r) => ACTIVE.has(r.meta.status)).length}）`}（显示前 ${Math.min(rows.length, lim)}）：\n\n${rows.slice(0, lim).map(render).join("\n")}`;
+  const tally = p.due ? adviceTally(rows, advice) : "";
+  return `共 ${rows.length} 条${p.status ? "" : `（活动 ${rows.filter((r) => ACTIVE.has(r.meta.status)).length}）`}${tally}（显示前 ${Math.min(rows.length, lim)}）：\n\n${rows.slice(0, lim).map(render).join("\n")}`;
 }
 
 export function searchTodos(q: string): string {

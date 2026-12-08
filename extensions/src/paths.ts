@@ -36,7 +36,7 @@ export const PROFILE_STYLE_STAMP = path.join(STORE, "profile-style.last");
 /** 画像摘要注入开关文件：env/settings 都没表态时看它（存在即注入） */
 export const PROFILE_BRIEF_FLAG = path.join(STORE, "profile-brief.on");
 /** 派生索引（index.json / todo-index.json / summary-index.json）的格式版本：字段或语义变化时递增；stamp 相同不代表格式相同，旧索引一律重建 */
-export const IDX_VERSION = 4;
+export const IDX_VERSION = 5;
 
 export function ensureDirs() {
   fs.mkdirSync(ENTRIES_DIR, { recursive: true });

@@ -45,7 +45,7 @@ export const CASES: Meta[] = [
   { id: "auto-fact", title: "推断：置信度 ≥0.85 自动按事实，低于降为弱参考", seed: "basic" },
   { id: "auto-fact-retro", title: "推断：A 会话启动按已存 confidence 追溯转事实", seed: "basic" },
   { id: "auto-fact-evidence", title: "推断：B 证据 ≥3 天且分 ≥0.8 自动转事实", seed: "basic" },
-  { id: "index-toks", title: "索引：v=4 + toks，旧版索引重建", seed: "basic" },
+  { id: "index-toks", title: "索引：v=5 + toks，旧版索引重建", seed: "basic" },
   { id: "recall-rank", title: "召回：中文模糊说法命中并按 BM25 排序", seed: "basic" },
   { id: "recall-limits", title: "召回：≤3 条 / 每条 subject ≤80 / 整段 ≤300", seed: "basic" },
   { id: "recall-dedup", title: "召回：排除简报已含条目", seed: "basic" },
@@ -61,6 +61,10 @@ export const CASES: Meta[] = [
   { id: "recall-k-over", title: "召回：k 大于候选数时返回全部", seed: "basic" },
   { id: "auto-renew-alive", title: "续期：到期条目近 90 天有召回使用则自动续期 30 天", seed: "basic" },
   { id: "recall-usage-log", title: "召回使用：进简报的命中写 usage.log，当天不重复", seed: "basic" },
+  { id: "due-suggestions", title: "到期建议：renew / expire / 需人工三类理由与汇总分档", seed: "basic" },
+  { id: "due-suggest-cold-start", title: "到期建议：usage 信号不足 7 天时一律需人工确认", seed: "basic" },
+  { id: "due-empty-soon", title: "到期建议：空手时提示 7 日内到期的条数", seed: "basic" },
+  { id: "index-v5-source", title: "索引：v=4 旧索引强制重建为 v=5 且透出 source", seed: "basic" },
   { id: "miss-log", title: "零命中：写 miss.log / 命中不写 / 开关关闭", seed: "basic" },
   { id: "clock-freeze", title: "时钟：冻结时钟决定到期分档（策略走注入 Clock）", seed: "basic" },
   { id: "config-inject", title: "配置：setConfig 改简报上限，还原后一致", seed: "bulk" },
@@ -718,7 +722,7 @@ async function body(id: string, home: string) {
       ok("needs-confirm 0.95 不追溯", /status: inference/.test(read1("20260101-000000-rtr4")), "");
       ok("开屏提示含自动按事实", /自动按事实处理/.test(ctx.notes.join(" | ")), ctx.notes.join(" | ").slice(0, 60));
       const idx = JSON.parse(fs.readFileSync(path.join(mem(home), "index.json"), "utf8"));
-      ok("旧格式索引被重建（带 v=4）", idx.v === 4, `v=${idx.v}`);
+      ok("旧格式索引被重建（带 v=5）", idx.v === 5, `v=${idx.v}`);
       ok("重建后索引含 confidence", idx.rows.some((r: any) => r.id === "20260101-000000-rtr1" && r.meta.confidence === "0.9"), "");
       return;
     }
@@ -790,7 +794,7 @@ async function body(id: string, home: string) {
       const q = out(await L.call("living_memory", { source: "entries", query: "测试决策甲" }));
       ok("旧索引仍可检索", q.includes("测试决策甲"), q.split("\n")[0].slice(0, 40));
       const idx = JSON.parse(read(home, "index.json") || "{}");
-      ok("重建后顶层 v=4", idx.v === 4, `v=${idx.v}`);
+      ok("重建后顶层 v=5", idx.v === 5, `v=${idx.v}`);
       ok("旧 v=1 行被替换", !idx.rows.some((r: any) => r.title === "旧索引"), `rows=${idx.rows?.length}`);
       ok("每行都有 toks 数组", idx.rows.every((r: any) => Array.isArray(r.toks)), `rows=${idx.rows?.length}`);
       const row = idx.rows.find((r: any) => r.id === "20260101-000001-a1b2");
@@ -1058,6 +1062,112 @@ async function body(id: string, home: string) {
       ok("activity.log 记 renew 行", act.includes(`renew ${A} review_after=${ra}`), act.split("\n").filter((l) => l.includes("renew")).join(" | ").slice(0, 120));
       ok("activity.log 记 auto-renew 汇总行", /auto-renew n=1 days=30 signal=\d+/.test(act), act.match(/auto-renew[^\n]*/)?.[0] ?? "");
       ok("无存活证据的条目没被动", reviewOf(B) === "2026-01-01" && reviewOf(C) === "2026-01-01", `${reviewOf(B)} / ${reviewOf(C)}`);
+      return;
+    }
+    case "index-v5-source":  {
+      const A = "20251201-000007-ig07";
+      writeEntry(home, {
+        id: A,
+        kind: "decision",
+        subject: "索引透出引文来源",
+        body: "索引透出引文来源正文。",
+        source: "auto-extract 2026-01-01（测试抽取；引文「这条按引文溯源先看原文」）",
+      });
+      const dir = path.join(mem(home), "entries");
+      const stamp = `${fs.statSync(dir).mtimeMs}|${fs.readdirSync(dir).filter((f) => f.endsWith(".md")).length}`;
+      // v=4 旧索引：stamp 完全匹配、每行都有 toks，只有版本号过期 → 必须无条件重建
+      fs.writeFileSync(
+        path.join(mem(home), "index.json"),
+        JSON.stringify({
+          v: 4,
+          stamp,
+          rows: [{ id: A, meta: { id: A, status: "explicit", subject: "索引透出引文来源" }, title: "索引透出引文来源", toks: ["索引"] }],
+        }),
+      );
+      await load(home, AUTO_OFF);
+      const { searchEntries } = await import("./under-test/src/search.ts");
+      const txt = searchEntries("索引透出引文来源", {});
+      const idx = JSON.parse(read(home, "index.json") || "{}");
+      const row = idx.rows.find((r: any) => r.id === A);
+      ok("v=4 旧索引被重建为 v=5", idx.v === 5, `v=${idx.v}`);
+      ok("重建后索引行透出 source", String(row?.meta?.source ?? "").includes("引文「"), String(row?.meta?.source ?? "").slice(0, 60));
+      ok("旧索引行被真实条目替换", txt.includes("索引透出引文来源") && !idx.rows.some((r: any) => r.title === "旧索引行"), txt.split("\n")[0].slice(0, 60));
+      return;
+    }
+    case "due-suggestions": {
+      const day = 86_400_000;
+      const stamp = (daysAgo: number) => new Date(Date.now() - daysAgo * day).toISOString();
+      const A = "20251201-000001-sa01";
+      const B = "20251201-000002-sb02";
+      const C = "20251201-000003-sc03";
+      const D = "20251201-000004-sd04";
+      const E = "20251201-000005-se05";
+      // 首行 40 天前：usage.log 历史满 7 天，建议才生效
+      const logLines = [`[${stamp(40)}] recall 20251101-000000-old0`, `[${stamp(30)}] recall ${A}`, `[${stamp(20)}] recall ${A}`, `[${stamp(10)}] recall ${A}`];
+      fs.writeFileSync(path.join(mem(home), "usage.log"), `${logLines.join("\n")}\n`);
+      // 种子里的 测试约束乙 自带已过期的 expires_at：改成未到期，让到期集只含本用例这五条
+      writeEntry(home, { id: "20260101-000002-c3d4", kind: "constraint", subject: "测试约束乙", scope: "global,project:acme", body: "测试约束乙正文：到期档验证。", review_after: "2027-12-31" });
+      writeEntry(home, { id: A, kind: "outcome", subject: "建议条目甲", body: "建议条目甲正文：召回三次。", review_after: "2026-01-01" });
+      writeEntry(home, { id: B, kind: "relation", subject: "建议条目乙", body: "建议条目乙正文：关系类。", review_after: "2026-01-01" });
+      writeEntry(home, { id: C, kind: "outcome", subject: "建议条目丙", body: "建议条目丙正文：无证据。", review_after: "2026-01-01" });
+      writeEntry(home, { id: D, kind: "decision", subject: "建议条目丁", body: "建议条目丁正文：有引文。", review_after: "2026-01-01", source: "auto-extract 2026-01-01（测试抽取；引文「这条按引文溯源先看原文」）" });
+      writeEntry(home, { id: E, kind: "outcome", subject: "建议条目甲", body: "建议条目戊正文：与甲同 kind+subject。", review_after: "2026-01-01" });
+      await load(home, AUTO_OFF);
+      const { searchEntries } = await import("./under-test/src/search.ts");
+
+      const txt = searchEntries("", { due: true });
+      ok("有召回证据 → 建议 renew 并给次数", txt.includes("   → 建议 renew：近 90 天召回 3 次"), txt.split("\n").find((l) => l.includes("建议 renew")));
+      ok("relation → 需人工确认", txt.includes("   → 需人工确认：关系类/需确认类，按红线不自动判"), txt.split("\n").find((l) => l.includes("关系类")));
+      ok("无证据无引文且无冲突 → 建议 expire", txt.includes("   → 建议 expire：近 90 天未召回、无引文溯源（可逆，restore 可还原）"), txt.split("\n").find((l) => l.includes("建议 expire")));
+      ok("有引文溯源 → 需人工确认", txt.includes("   → 需人工确认：有引文溯源但近 90 天未召回，先看原文再定"), txt.split("\n").find((l) => l.includes("引文溯源")));
+      ok("同 kind+subject → 需人工确认并指向对方 id", txt.includes(`   → 需人工确认：与 ${A} 同 kind+subject，先判是否冲突（source=lint）`), txt.split("\n").find((l) => l.includes("同 kind+subject")));
+      ok(
+        "汇总行带分档统计",
+        txt.split("\n")[0] === "共 5 条（活动 5）（建议 renew 1 · 建议 expire 1 · 需人工 3）（显示前 5）：",
+        txt.split("\n")[0],
+      );
+      const listTxt = searchEntries("", { due: true, list: true });
+      ok("列表模式保持紧凑，不加建议行", !listTxt.includes("→") && listTxt.split("\n").filter((l) => l.includes(" [")).length === 0, listTxt.split("\n").slice(0, 2).join(" | "));
+      const plain = searchEntries("", {});
+      ok("非 due 检索不加建议行", !plain.includes("→") && !plain.includes("需人工确认"), plain.split("\n")[0]);
+      ok("非 due 检索汇总行逐字不变", plain.split("\n")[0].startsWith("共 ") && !plain.split("\n")[0].includes("建议"), plain.split("\n")[0]);
+      return;
+    }
+    case "due-suggest-cold-start": {
+      const day = 86_400_000;
+      const stamp = (daysAgo: number) => new Date(Date.now() - daysAgo * day).toISOString();
+      const A = "20251201-000001-sa01";
+      // 首行 3 天前：信号不足 7 天，五条到期项都只能「需人工确认」
+      const logLines = [`[${stamp(3)}] recall 20251101-000000-old0`, `[${stamp(2)}] recall ${A}`];
+      fs.writeFileSync(path.join(mem(home), "usage.log"), `${logLines.join("\n")}\n`);
+      writeEntry(home, { id: "20260101-000002-c3d4", kind: "constraint", subject: "测试约束乙", scope: "global,project:acme", body: "测试约束乙正文：到期档验证。", review_after: "2027-12-31" });
+      writeEntry(home, { id: A, kind: "outcome", subject: "建议条目甲", body: "建议条目甲正文。", review_after: "2026-01-01" });
+      writeEntry(home, { id: "20251201-000002-sb02", kind: "relation", subject: "建议条目乙", body: "建议条目乙正文。", review_after: "2026-01-01" });
+      writeEntry(home, { id: "20251201-000003-sc03", kind: "outcome", subject: "建议条目丙", body: "建议条目丙正文。", review_after: "2026-01-01" });
+      writeEntry(home, { id: "20251201-000004-sd04", kind: "decision", subject: "建议条目丁", body: "建议条目丁正文。", review_after: "2026-01-01", source: "auto-extract 2026-01-01（测试抽取；引文「这条按引文溯源先看原文」）" });
+      writeEntry(home, { id: "20251201-000005-se05", kind: "outcome", subject: "建议条目甲", body: "建议条目戊正文。", review_after: "2026-01-01" });
+      await load(home, AUTO_OFF);
+      const { searchEntries } = await import("./under-test/src/search.ts");
+
+      const txt = searchEntries("", { due: true });
+      const lines = txt.split("\n").filter((l) => l.includes("→"));
+      ok("信号不足 7 天 → 每条都给需人工确认", lines.length === 5, `${lines.length} 条建议行`);
+      ok("理由点明信号天数与门槛", lines.every((l) => l.includes("召回使用信号仅 3 天，满 7 天才给建议")), lines[0]);
+      ok("信号不足时不出现建议 expire", !lines.some((l) => l.includes("建议 expire")), txt.split("\n")[0]);
+      ok("信号不足时不出现建议 renew", !lines.some((l) => l.includes("建议 renew")), txt.split("\n")[0]);
+      return;
+    }
+    case "due-empty-soon": {
+      const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+      // 种子里的到期项改成未到期，库里就没有到期条目
+      writeEntry(home, { id: "20260101-000002-c3d4", kind: "constraint", subject: "测试约束乙", scope: "global,project:acme", body: "测试约束乙正文：到期档验证。", review_after: "2027-12-31" });
+      writeEntry(home, { id: "20251201-000006-sf06", kind: "outcome", subject: "即将到期条目", body: "即将到期条目正文。", review_after: soon });
+      await load(home, AUTO_OFF);
+      const { searchEntries } = await import("./under-test/src/search.ts");
+
+      const txt = searchEntries("", { due: true });
+      ok("无到期条目但有 7 日内到期者 → 给条数提示", txt === "（当前无到期条目；另有 1 条 7 日内到期，届时在此给出建议）", txt);
+      ok("提示里不写建议", !txt.includes("→"), txt);
       return;
     }
     case "recall-usage-log": {

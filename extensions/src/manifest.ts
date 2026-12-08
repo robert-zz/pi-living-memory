@@ -124,7 +124,7 @@ export function validateManifest(meta: Meta, opts: { file?: string; requireId?: 
 
 export function toIndexRow(meta: Meta, title: string): EntryIndex {
   const keep: Meta = {};
-  for (const k of ["id", "kind", "status", "subject", "scope", "action_impact", "obtained_at", "expires_at", "review_after", "supersedes", "confidence"]) {
+  for (const k of ["id", "kind", "status", "subject", "scope", "action_impact", "source", "obtained_at", "expires_at", "review_after", "supersedes", "confidence"]) {
     if (meta[k]) keep[k] = meta[k];
   }
   // 词元由「subject + 标题」生成：召回只在索引行上算分，正文不参与（保留原空白/标点给 ASCII 整词用）
