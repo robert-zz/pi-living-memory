@@ -12,6 +12,7 @@ import { RECOVERY_DIR, newId } from "./paths";
 import { normText } from "./text";
 import { entryStore } from "./stores/entry-store";
 import { isDue, today } from "./time";
+import { usageDaysAvailable, usedTimes } from "./usage";
 
 export function fmt(e: Entry, withBody = true): string {
   const m = e.meta;
@@ -104,6 +105,43 @@ export function opRenew(e: Entry, reviewAfter?: string, expiresAt?: string): str
   return resurrect
     ? `${e.meta.id} 已复活（expired → explicit，搬回 entries/），review_after=${ra}。`
     : `${e.meta.id} 已续期，review_after=${ra}（status 保持 ${e.meta.status}：续期≠确认，转正仍需显式 confirm）。`;
+}
+
+/** 自动续期的复核期长度（天）与判定门槛：90 天内至少 2 个不同日期被召回使用 */
+const AUTO_RENEW_DAYS = 30;
+const AUTO_RENEW_WINDOW = 90;
+const AUTO_RENEW_MIN_DAYS = 2;
+/** 信号门槛：usage.log 历史不足 7 天时整体不续期（冷启动的空数据上不判） */
+const AUTO_RENEW_SIGNAL_DAYS = 7;
+
+/**
+ * 到期条目里有存活证据的自动续期：只做保守方向——延长复核期，不自动 expire、不自动 confirm；
+ * 只动 ACTIVE 且已到期、近 90 天至少 2 天被召回使用过的条目。`dry=true` 只回预览，不写盘。
+ */
+export function autoRenewAlive(limit = 20, dry = true): { renewed: string[]; skipped: number; signalDays: number } {
+  const signalDays = usageDaysAvailable();
+  if (signalDays < AUTO_RENEW_SIGNAL_DAYS) return { renewed: [], skipped: 0, signalDays };
+  // 先按索引行筛（不读正文）；只有真要续期的那几条才 get 出正文
+  const due = entryStore.list().filter((e) => ACTIVE.has(e.meta.status) && isDue(e.meta));
+  const alive = due.filter((e) => usedTimes(e.id, AUTO_RENEW_WINDOW) >= AUTO_RENEW_MIN_DAYS);
+  const skipped = due.length - alive.length;
+  const target = alive.slice(0, limit);
+  if (dry) return { renewed: target.map((e) => e.id), skipped, signalDays };
+  const reviewAfter = new Date(clock.now() + AUTO_RENEW_DAYS * 86400e3).toISOString().slice(0, 10);
+  const renewed: string[] = [];
+  for (const row of target) {
+    try {
+      const e = entryStore.get(row.id);
+      if (!e) continue;
+      opRenew(e, reviewAfter);
+      renewed.push(e.meta.id);
+    } catch {
+      /* 单条写盘失败不影响其它条目续期 */
+    }
+  }
+  // 有动作才落汇总行：没有续期时每轮开屏都写一行只会淹没审计日志
+  if (renewed.length) logger.activity(`auto-renew n=${renewed.length} days=${AUTO_RENEW_DAYS} signal=${Math.floor(signalDays)}`);
+  return { renewed, skipped, signalDays };
 }
 
 export function opExpire(e: Entry, note?: string): string {

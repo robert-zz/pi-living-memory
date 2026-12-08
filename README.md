@@ -34,7 +34,7 @@ sends the tail of each conversation to *your own* model provider for memory extr
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 82 cases, 393 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 84 cases, 411 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -90,6 +90,7 @@ Code and data are separate: upgrading the extension never touches memory.
 |-- expired/                entries moved out by purge (index file + body)
 |-- recovery/               previous version before each write, rotated by day
 |-- activity.log            write audit (remember / governance / todos / auto cleanup)
+|-- usage.log               recall usage ledger (`recall <id> ...`, one line per brief injection; write-only signal)
 `-- archive/                old MEMORY.md / SCRATCHPAD.md / daily snapshots (read-only, qmd searchable)
 ```
 
@@ -164,6 +165,8 @@ Each turn's brief has a hard cap (`LIVING_MEMORY_BRIEF_MAX_CHARS`, 2400 characte
 No matter how many entries the library holds, the context never blows up.
 
 `session_start` only reports, never touches data: due entries that can be archived, completed todos that can be archived, extraction failures in the last 24h, summary sections above the limit, and a backup at least 7 days old (with its age). `LIVING_MEMORY_START_HINTS=0` turns it off.
+
+**Due entries renew themselves only when they are demonstrably in use**: a recall hit that actually made it into the brief appends one line to `usage.log` (`recall <id> ...`, at most once per id per day, no entry write, no index churn). On startup, a due entry recalled on at least 2 different days in the last 90 days is renewed for 30 days (`auto-renew n=N days=30 signal=D` in `activity.log`, plus a startup notification). Nothing else is automated: no automatic `expire`, no automatic `confirm`; `relation` / `needs-confirm` judgement stays manual. Below 7 days of `usage.log` history the extension renews nothing and only says the signal is still accumulating in the startup hints.
 
 ## Environment variables
 
@@ -257,7 +260,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (82 cases / 393 assertions, about 5s)
+bun tests/run.ts            # all (84 cases / 411 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

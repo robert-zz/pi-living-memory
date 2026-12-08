@@ -1,6 +1,6 @@
 /**
  * 简报：分档预算、待办摘录/到期、画像摘要、召回段与页脚。
- * 依赖图 L5：config / paths / text / manifest / recall（经 ops 的 recallLineCounted）/ entry-store / todo-store / ops。
+ * 依赖图 L5：config / paths / text / manifest / recall（经 ops 的 recallLineCounted）/ entry-store / todo-store / ops / usage（只写）。
  * 只读索引行做简报（不装载 entries 正文）；brief() 是面板用的全量口径，两者分开命名。
  */
 import * as fs from "node:fs";
@@ -13,6 +13,7 @@ import { PROFILE_BRIEF_FLAG, PROFILE_FILE } from "./paths";
 import { entryStore } from "./stores/entry-store";
 import { dueState, todoStore } from "./stores/todo-store";
 import { inScope, isDue, recallLineCounted, todoDigest } from "./ops";
+import { recordRecallUse } from "./usage";
 
 // ---------- Phase 5：简报分层预算 + 文档检索辅助 ----------
 // 简报改为分档配额：到期 > 待确认推断 > 当前项目 scope > 全局，各档独立上限；
@@ -188,6 +189,8 @@ export function buildBrief(cwd?: string, query?: string): string {
     lines.push(recall.line);
     used += recall.line.length + 1;
     recallInjected = recall.count;
+    // 只写不读：记下真进了简报的召回命中（长期记忆的「这条还在用」信号），简报文本不依赖它
+    recordRecallUse(recall.ids);
   }
 
   const shownNote = `${lines.length}/${visible.length}${dropped ? `（${dropped} 条未显示，用 living_memory 查全文）` : ""}`;

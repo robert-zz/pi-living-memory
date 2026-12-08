@@ -59,6 +59,7 @@ flowchart TB
     PF[profile.md]
     RC[recovery/]
     AL[activity.log]
+    UG["usage.log<br/>recall <id>…"]
     XF[extract-failures.jsonl]
     XG[extract-gates.jsonl]
     AR[archive/<br/>旧 MEMORY · SCRATCHPAD · daily]
@@ -141,6 +142,8 @@ sequenceDiagram
   Note over T: A1 已被更新的版本取代 / A2 自指或过程性 → expire
   T-->>UI: notify「自动清理 N 条」（有动作才提示）
   S->>RC: rotateRecovery(180 天)，仅在有到期快照时动手
+  S->>S: autoRenewAlive(20)（usage.log 信号 ≥7 天才动作）
+  S-->>UI: notify「自动续期 N 条」（有动作才提示）
   S->>Idx: purgeCandidates(30) · todoIndex().done · dueRows() · summaryIndex().length
   S->>S: recentExtractFailures(24)
   alt 有可提示项（LIVING_MEMORY_START_HINTS≠0）
@@ -150,7 +153,7 @@ sequenceDiagram
   S->>UI: refreshWidget（常驻面板：活动/待确认/待办）
 ```
 
-设计原则：**启动只提示、不改数据**（唯一例外是 A 档清理和 recovery 轮转，而且都记审计）。搬文件必须是显式命令。
+设计原则：**启动只提示、不改数据**（唯一例外是 A 档清理、recovery 轮转与「到期条目里有存活证据」的自动续期——只延长复核期，不 expire、不 confirm，而且都记审计）。搬文件必须是显式命令。
 
 ## 4. 每轮简报装配：`before_agent_start`
 
@@ -166,6 +169,7 @@ flowchart LR
   G -->|超出| H[计数 dropped，进页脚]
   G -->|未超| I[拼行]
   H --> I
+  I --> U["usage.log: recall <id>…<br/>只写不读（简报文本不依赖）"]
   I --> J[页脚：活动 N · 到期 N · 待确认 N<br/>简报 M/T（N 条未显示）· 待办 N 项<br/>注入 N 字符 · 召回 N 条]
   J --> K[追加到 systemPrompt]
 ```

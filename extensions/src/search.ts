@@ -424,19 +424,22 @@ function recallFor(
 
 /**
  * 简报尾部召回段：固定格式、最多 3 条、整段 ≤300 字符。
- * count 是命中条数（截断到 300 字符时仍是 hits.length），供页脚显示「召回 N 条」。
+ * count 是命中条数（截断到 300 字符时仍是 hits.length），供页脚显示「召回 N 条」；
+ * ids 是真正出现在线里的条目 id（截断会砍掉尾部条目，它们在行内以 id 前 8 位标注），供召回使用记账。
  */
 export function recallLineCounted(
   query: string | undefined,
   cwd: string | undefined,
   excludeIds: Set<string>,
-): { line: string; count: number } {
-  if (!refreshConfig().recallEnabled || !query) return { line: "", count: 0 };
+): { line: string; count: number; ids: string[] } {
+  if (!refreshConfig().recallEnabled || !query) return { line: "", count: 0, ids: [] };
   const hits = recallFor(query, cwd, excludeIds);
-  if (!hits.length) return { line: "", count: 0 };
+  if (!hits.length) return { line: "", count: 0, ids: [] };
   const items = hits.map((h) => `[${h.subject.slice(0, 80)}](${h.id.slice(0, 8)})`);
-  const line = `· 召回（按本轮提问）：${items.join(" · ")}`;
-  return { line: line.length > 300 ? line.slice(0, 300) : line, count: hits.length };
+  const full = `· 召回（按本轮提问）：${items.join(" · ")}`;
+  const line = full.length > 300 ? full.slice(0, 300) : full;
+  const ids = hits.filter((h) => line.includes(`(${h.id.slice(0, 8)})`)).map((h) => h.id);
+  return { line, count: hits.length, ids };
 }
 
 /** 兼容旧调用方：只要召回段文本 */

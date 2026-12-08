@@ -59,6 +59,8 @@ export const CASES: Meta[] = [
   { id: "recall-k3", title: "召回：k=3 与默认口径一致", seed: "basic" },
   { id: "recall-k5", title: "召回：k=5 返回完整排序前缀", seed: "basic" },
   { id: "recall-k-over", title: "召回：k 大于候选数时返回全部", seed: "basic" },
+  { id: "auto-renew-alive", title: "续期：到期条目近 90 天有召回使用则自动续期 30 天", seed: "basic" },
+  { id: "recall-usage-log", title: "召回使用：进简报的命中写 usage.log，当天不重复", seed: "basic" },
   { id: "miss-log", title: "零命中：写 miss.log / 命中不写 / 开关关闭", seed: "basic" },
   { id: "clock-freeze", title: "时钟：冻结时钟决定到期分档（策略走注入 Clock）", seed: "basic" },
   { id: "config-inject", title: "配置：setConfig 改简报上限，还原后一致", seed: "bulk" },
@@ -1009,6 +1011,76 @@ async function body(id: string, home: string) {
       const five = rankRecall("npm staging 发布", corpus, undefined, 5);
       ok("k 大于候选数时返回全部候选", full.length === corpus.length, `${full.length}/${corpus.length} 条`);
       ok("超量 k 不改变前 5 顺序", JSON.stringify(full.slice(0, 5).map((h: any) => h.id)) === JSON.stringify(five.map((h: any) => h.id)), `${full.length}/${five.length} 条`);
+      return;
+    }
+    case "auto-renew-alive": {
+      const day = 86_400_000;
+      const stamp = (daysAgo: number) => new Date(Date.now() - daysAgo * day).toISOString();
+      const A = "20251201-000001-ar01";
+      const B = "20251201-000002-ar02";
+      const C = "20251201-000003-ar03";
+      const reviewOf = (id: string) => (read(home, `entries/${id}.md`).match(/^review_after: (.+)$/m) ?? [])[1] ?? "";
+      // A 在 30/20/10 天前各被召回一次（3 个不同日期）；B 只有 1 天；C 没有记录。
+      // 首行先放 3 天前：usage.log 历史不足 7 天，整段不动作。
+      const logLines = [
+        `[${stamp(3)}] recall 20251101-000000-new0`,
+        `[${stamp(40)}] recall 20251101-000000-old0`,
+        `[${stamp(30)}] recall ${A}`,
+        `[${stamp(20)}] recall ${A} ${B}`,
+        `[${stamp(10)}] recall ${A}`,
+      ];
+      fs.writeFileSync(path.join(mem(home), "usage.log"), `${logLines.join("\n")}\n`);
+      for (const [id, subject] of [[A, "到期条目甲"], [B, "到期条目乙"], [C, "到期条目丙"]] as const)
+        writeEntry(home, { id, kind: "outcome", subject, body: `${subject}正文：复核期已过。`, obtained_at: "2026-01-01T00:00:00.000Z", review_after: "2026-01-01" });
+      // 种子里的 测试约束乙 自带已过期的 expires_at：改成未到期，让 skipped 只数本用例这三条
+      writeEntry(home, { id: "20260101-000002-c3d4", kind: "constraint", subject: "测试约束乙", scope: "global,project:acme", body: "测试约束乙正文：到期档验证。", review_after: "2027-12-31" });
+      await load(home, AUTO_OFF);
+      const { autoRenewAlive } = await import("./under-test/src/lifecycle.ts");
+
+      const actBefore = read(home, "activity.log");
+      const weak = autoRenewAlive(20, false);
+      ok("信号不足 7 天 → 不续期（即使有到期且有证据的条目）", weak.renewed.length === 0, JSON.stringify(weak));
+      ok("信号不足 7 天 → 不写盘", read(home, "activity.log") === actBefore && reviewOf(A) === "2026-01-01", `${weak.signalDays.toFixed(2)} 天`);
+
+      fs.writeFileSync(path.join(mem(home), "usage.log"), `${logLines.slice(1).join("\n")}\n`);
+      const beforeA = read(home, `entries/${A}.md`);
+      const preview = autoRenewAlive(20, true);
+      ok("dry 预览只列有存活证据的条目", JSON.stringify(preview.renewed) === JSON.stringify([A]), JSON.stringify(preview.renewed));
+      ok("skipped = 到期但无存活证据的条数", preview.skipped === 2, String(preview.skipped));
+      ok("signalDays = usage.log 历史天数", preview.signalDays >= 7 && preview.signalDays < 41, preview.signalDays.toFixed(2));
+      ok("dry 不改写 review_after", read(home, `entries/${A}.md`) === beforeA && reviewOf(A) === "2026-01-01", `review_after=${reviewOf(A)}`);
+
+      const ran = autoRenewAlive(20, false);
+      const ra = reviewOf(A);
+      const act = read(home, "activity.log");
+      ok("执行后 renewed 与 dry 预览一致", JSON.stringify(ran.renewed) === JSON.stringify([A]), JSON.stringify(ran.renewed));
+      ok("review_after 改为未来 30 天", ra > new Date().toISOString().slice(0, 10) && ra >= new Date(Date.now() + 29 * day).toISOString().slice(0, 10), `review_after=${ra}`);
+      ok("activity.log 记 renew 行", act.includes(`renew ${A} review_after=${ra}`), act.split("\n").filter((l) => l.includes("renew")).join(" | ").slice(0, 120));
+      ok("activity.log 记 auto-renew 汇总行", /auto-renew n=1 days=30 signal=\d+/.test(act), act.match(/auto-renew[^\n]*/)?.[0] ?? "");
+      ok("无存活证据的条目没被动", reviewOf(B) === "2026-01-01" && reviewOf(C) === "2026-01-01", `${reviewOf(B)} / ${reviewOf(C)}`);
+      return;
+    }
+    case "recall-usage-log": {
+      // 与本轮问题同主题、但被全局档 cap 挤掉的老条目：只能从召回段进简报
+      addGlobal(home, { id: "20251231-999999-us01", subject: "测试决策乙", body: "测试决策乙正文：召回使用记账。" });
+      for (let i = 0; i < 4; i++) addGlobal(home, { id: `20260101-00002${i}-u2${String(i).padStart(2, "0")}`, subject: `无关条目${i}`, body: `无关条目${i}正文。` });
+      const L = await load(home, AUTO_OFF);
+      const ctx = mkCtx("/work/acme");
+      const usage = () => read(home, "usage.log").split("\n").filter(Boolean);
+      ok("没有召回命中时不建 usage.log", usage().length === 0, `${usage().length} 行`);
+
+      const r1: any = await L.handlers.before_agent_start({ systemPrompt: "BASE", prompt: "测试决策" }, ctx);
+      const txt1 = String(r1?.systemPrompt ?? "");
+      ok("召回段命中未进分档的同主题条目", recallSeg(txt1).includes("测试决策乙"), recallSeg(txt1).slice(0, 80));
+      const lines1 = usage();
+      ok("usage.log 记下被召回条目的完整 id", lines1.length === 1 && lines1[0].includes("20251231-999999-us01"), lines1.join(" | ").slice(0, 120));
+      ok("行格式 [ISO 时间] recall <id>", /^\[\d{4}-\d{2}-\d{2}T[^\]]+\] recall \S+$/.test(lines1[0] ?? ""), (lines1[0] ?? "").slice(0, 60));
+
+      const r2: any = await L.handlers.before_agent_start({ systemPrompt: "BASE", prompt: "测试决策" }, ctx);
+      const txt2 = String(r2?.systemPrompt ?? "");
+      ok("当天同一 id 不重复写", usage().length === 1, `${usage().length} 行`);
+      ok("简报文本与写日志前逐字一致（不依赖 usage 数据）", txt2 === txt1, `${txt1.length} / ${txt2.length} 字符`);
+      ok("简报里没有 usage 字样", !txt1.includes("usage"), txt1.slice(-60));
       return;
     }
     case "miss-log": {

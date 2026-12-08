@@ -11,7 +11,7 @@ Pi 扩展：**带生命周期的长期记忆**。事实不再是散文段落，�
 > 1. **写盘**：在你的 `~/.pi/agent/memory/` 下建目录、写条目、写 `index.json` 等文件。删掉扩展不会删这些文件。
 > 2. **把对话交给模型（默认开）**：每个会话结束（`agent_settled`）时，扩展会把**本轮对话片段**（含你的提问与助手回复的结尾部分）发给**你自己配置的模型 provider** 做一次抽取，用来提出"值得记的事实"。抽取是本地代码调度、走你现有模型通道，**不经过第三方服务**，但确实会把文本发送给该 provider，并按你的 token 计费。不要这个行为：设 `LIVING_MEMORY_EXTRACT=0`。
 > 3. **可能自动"转事实"**（默认开）：抽取给出的候选若 `basis=inference` 且 `confidence ≥ 0.85`，会直接写成 `status=confirmed`（`LIVING_MEMORY_AUTO_FACT` 可调，`1` 关闭）。`relation` 与 `action_impact=needs-confirm` 永不自动转正。
-> 4. **开屏提示**：会话启动时可能在状态栏/通知里提示"过期 N 条""待办 N 项到期""画像 30 天未归纳"等（`LIVING_MEMORY_START_HINTS=0` 关）。
+> 4. **开屏提示与自动续期**：会话启动时可能在状态栏/通知里提示"过期 N 条""待办 N 项到期""画像 30 天未归纳"等（`LIVING_MEMORY_START_HINTS=0` 关）；另有**自动续期**：到期条目近 90 天有召回使用（≥2 天）时自动续期 30 天并通知（只续期，不 expire、不 confirm）。
 >
 > 数据全部是纯文本 markdown + JSON，无数据库、无网络上报；想彻底清空就 `rm -rf ~/.pi/agent/memory`（先备份）。
 
@@ -57,6 +57,7 @@ pi install /path/to/pi-living-memory
 ├── expired/            purge 搬出的失效条目（索引文件 + 正文）
 ├── recovery/           每次写入前的上一版，按天轮转
 ├── activity.log        写操作审计（remember / 治理 / 待办 / 自动清理）
+├── usage.log           召回使用台账（`recall <id> …`，命中真进简报才写；只作续期信号）
 └── archive/            旧 MEMORY.md / SCRATCHPAD.md / daily 快照（只读，可 qmd 检索）
 ```
 
@@ -120,7 +121,9 @@ pi install /path/to/pi-living-memory
 
 每轮注入的简报有硬上限（`LIVING_MEMORY_BRIEF_MAX_CHARS`，默认 2400 字符），按「到期 → 项目事实 → 待确认 → 全局」分档，全局档里**负面偏好（不要/禁止/避免…）排最前并打 `[雷区]` 标签**，单行 130 字符，页脚给出 `活动 N · 到期 N · 待确认 N · 简报 M/T（N 条未显示） · 待办 N 项 · 待办到期 N 项 · 注入 N 字符 · 召回 N 条`（`待办到期 N 项` 只在有 7 日内到期待办时出现）。`注入 N 字符` 统计的是简报表本体，**不含这两项统计自身**；页脚增量属固定开销，与头部一样不进分档预算，`召回 N 条` 只算真正通过预算进入简报的命中 —— **条目再多也不会挤爆上下文**。
 
-`session_start` 只提示、不动数据：到期可归档条数、已完成待办可归档条数、24h 内抽取失败次数、summary 小节数超限、上次备份 ≥7 天时提示距今天数。`LIVING_MEMORY_START_HINTS=0` 关掉。
+`session_start` 只提示、不动数据：到期可归档条数、已完成待办可归档条数、24h 内抽取失败次数、summary 小节数超限、上次备份 ≥7 天时提示距今天数、召回使用信号不足 7 天时提示数据在积累。`LIVING_MEMORY_START_HINTS=0` 关掉。
+
+**到期条目按召回使用自动续期**：召回命中真进了简报时往 `usage.log` 追加一行 `recall <id> …`（同一 id 当天只记一次，不写条目、不动索引）。启动时对「已到期 + 近 90 天至少 2 个不同日期被召回使用」的活动条目续期 30 天，`activity.log` 记 `auto-renew n=N days=30 signal=D`，并弹一条开屏通知。自动化边界：**只自动续期，不自动 `expire`、不自动 `confirm`**，`relation` / `needs-confirm` 的语义判断永远留给人；`usage.log` 累计不足 7 天时整体不动作，只在开屏提示里说明信号还在积累。
 
 ## 环境变量
 
@@ -205,7 +208,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（82 用例 / 393 断言，约 5s）
+bun tests/run.ts            # 全部（84 用例 / 411 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

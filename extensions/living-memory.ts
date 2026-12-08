@@ -43,6 +43,7 @@ import {
   withFileLockSync,
   writeAtomic,
 } from "./src/paths";
+import { usageDaysAvailable } from "./src/usage";
 import { entryStore } from "./src/stores/entry-store";
 import { dueState, parseTodoMeta, todoStore } from "./src/stores/todo-store";
 import { summaryStore } from "./src/stores/summary-store";
@@ -53,6 +54,7 @@ import {
   autoFactEvidence,
   autoFactable,
   autoFactRetro,
+  autoRenewAlive,
   autoTriage,
   defaultReviewAfter,
   fmt,
@@ -876,6 +878,14 @@ function refreshProfile(dry = true): string {
       const autoFacts = [...autoFactRetro(), ...autoFactEvidence()];
       if (autoFacts.length)
         ctx.ui.notify(`living memory 自动按事实处理 ${autoFacts.length} 条：${autoFacts.join("；")}`, "info");
+      // 到期条目按召回使用自动续期：只延长复核期（不 expire / 不 confirm）；信号不足时整体不动作
+      try {
+        const renew = autoRenewAlive(20, false);
+        if (renew.renewed.length)
+          ctx.ui.notify(`living memory 自动续期 ${renew.renewed.length} 条（近 90 天有召回使用）：${renew.renewed.join("；")}`, "info");
+      } catch {
+        /* 续期失败不吞掉后面的开屏提示 */
+      }
       // recovery/ 保留期轮转：只在有到期文件时才动，静默执行并记审计
       const rotated = rotateRecovery(cfg.recoveryRetainDays, false);
       if (rotated.startsWith("已物理删除")) ctx.ui.notify(`living memory ${rotated}`, "info");
@@ -902,6 +912,9 @@ function refreshProfile(dry = true): string {
           const why = [...new Set(fail24.map((f) => f.reason))].join("/");
           hints.push(`抽取 24h 内失败 ${fail24.length} 次（${why}）：source=extract 看原因与原文片段`);
         }
+        const renewSignal = usageDaysAvailable();
+        if (renewSignal > 0 && renewSignal < 7)
+          hints.push(`召回使用信号仅 ${Math.floor(renewSignal)} 天（满 7 天后才开始自动续期到期条目）`);
         const backupAge = lastBackupAgeDays();
         if (backupAge !== null && backupAge >= BACKUP_REMINDER_DAYS)
           hints.push(`上次备份 ${Math.floor(backupAge)} 天前（action=backup 立即快照全库）`);
