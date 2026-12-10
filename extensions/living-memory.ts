@@ -379,7 +379,7 @@ export default function (pi: ExtensionAPI) {
       action: StringEnum(["confirm", "supersede", "renew", "expire", "delete", "restore", "todo_done", "todo_undo", "todo_add", "todo_edit", "todo_delete", "todo_archive", "summary_add", "summary_update", "purge_expired", "rotate_recovery", "summary_archive", "profile_rebuild", "promote_scan", "style_scan", "auto_fact", "backup"]),
       match: Type.Optional(Type.String({ description: "todo_done/todo_undo/todo_edit/todo_delete 必填：待办正文的唯一关键词（大小写不敏感子串）；summary_update 必填：小节标题的唯一关键词" })),
       section: Type.Optional(Type.String({ description: "todo_add 可选：`## ` 小节名关键词；缺省追加到最后一个待办之后" })),
-      project: Type.Optional(Type.String({ description: "todo_add 可选：项目标记（写成行尾 @project，可用 source=todo query=@project 筛）" })),
+      project: Type.Optional(Type.String({ description: "todo_add 可选：项目标记（写成行尾 @project，可用 source=todo query=@project 筛）；summary_add 可选：`## ` 节名关键词，缺省按当前 cwd 目录名推导" })),
       tags: Type.Optional(Type.String({ description: "todo_add 可选：标签，逗号分隔（写成行尾 #tag，可用 query=#tag 筛）" })),
       due: Type.Optional(Type.String({ description: "todo_add 可选：截止日 YYYY-MM-DD（写成行尾 due:日期；简报与开屏会提醒逾期/7 日内到期）" })),
       text: Type.Optional(Type.String({ description: "supersede 必填：纠正后的新事实正文；todo_add/todo_edit 必填：待办正文" })),
@@ -425,7 +425,7 @@ export default function (pi: ExtensionAPI) {
         if (isPaused())
           return { content: [{ type: "text", text: "living memory 已被 /memory off 暂停——summary 写入同样不可用（/memory on 恢复）。" }] };
         let sm: string;
-        if (p.action === "summary_add") sm = lockedSummaryAdd(p.project ?? "", p.title ?? "", p.body ?? "");
+        if (p.action === "summary_add") sm = lockedSummaryAdd(p.project ?? "", p.title ?? "", p.body ?? "", ctx?.cwd);
         else if (!p.match) sm = "summary_update 必须带 match（小节标题的唯一关键词）。";
         else sm = lockedSummaryUpdate(p.match, p.body ?? "");
         return { content: [{ type: "text", text: sm }] };

@@ -11,7 +11,7 @@ import { ACTIVE, type Entry, type Meta } from "./manifest";
 import { RECOVERY_DIR, newId } from "./paths";
 import { normText } from "./text";
 import { entryStore } from "./stores/entry-store";
-import { isDue, today } from "./time";
+import { defaultReviewAfter, isDue, today } from "./time";
 import { usageDaysAvailable, usedTimesBatch } from "./usage";
 
 export function fmt(e: Entry, withBody = true): string {
@@ -56,7 +56,8 @@ export function opSupersede(e: Entry, text: string, note?: string): string {
     obtained_at: new Date(clock.now()).toISOString(),
     confirmed_at: new Date(clock.now()).toISOString(),
     expires_at: old.expires_at,
-    review_after: old.review_after,
+    // 旧条目能被纠正说明复核日已到：新条目按 explicit 重新起算，不继承已到期的值
+    review_after: defaultReviewAfter("explicit", old.kind),
     confidence: "",
     action_impact: old.action_impact || "advice-only",
     supersedes: old.id,

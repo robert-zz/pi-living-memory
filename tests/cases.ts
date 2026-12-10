@@ -99,6 +99,8 @@ export const CASES: Meta[] = [
   { id: "extract-gold-loader-gate", title: "抽取夹具：expect.gate 缺失/非法报错 + 真实 37 案校验", seed: "empty" },
   { id: "extract-gate-replay-stats", title: "抽取闸回放：误杀率 / 闸期望不符 / pass 案被闸候选的纯函数口径", seed: "empty" },
   { id: "extract-outcome-30d", title: "抽取产出：近 30 天抽取/确认/过期/被改写按磁盘统计", seed: "basic" },
+  { id: "supersede-review-not-due", title: "纠正：supersede 新条目不继承已到期的复核日", seed: "basic" },
+  { id: "summary-add-cwd-fallback", title: "实况：summary_add 缺 project 时按 cwd 目录名建节", seed: "basic" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -1964,6 +1966,43 @@ async function body(id: string, home: string) {
       ok("缺 mode 的旧行按形状校验丢弃", !t.includes("缺 mode 的旧行"), t.split("\n").slice(-2).join(" | ").slice(0, 100));
       ok("列出最近 5 条正文摘要", t.includes("禁 git add -A") && t.includes("早先承诺"), t.split("\n").slice(-3).join(" | ").slice(0, 120));
       ok("无抽取条目时给零产出文案", t.includes("近 30 天：无抽取产出"), t.split("\n").find((l) => l.startsWith("近 30 天：")));
+      return;
+    }
+    case "supersede-review-not-due": {
+      // 冻结到 2026-01-15 造一条「昨天到期」的 explicit 条目：旧条目正是因为到期才被发现要纠正
+      writeEntry(home, {
+        id: "20260110-000009-rs01",
+        kind: "decision",
+        status: "explicit",
+        subject: "复核日继承主题",
+        review_after: "2026-01-14",
+        body: "v1 结论：复核日已过，需要纠正。",
+      });
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const todayStr = "2026-01-15";
+      setClock({ now: () => Date.parse(`${todayStr}T00:00:00Z`), today: () => todayStr });
+      const r = out(await L.call("living_memory_update", { action: "supersede", id: "20260110-000009-rs01", text: "纠正后的正文" }));
+      const nid = r.match(/新条目 (\d{8}-\d{6}-\w{4})/)?.[1] ?? "";
+      const fm = read(home, `entries/${nid}.md`);
+      const newRa = (fm.match(/^review_after: (.*)$/m)?.[1] ?? "").trim();
+      ok("新条目 review_after 不落在到期档", !!newRa && newRa > todayStr, `${newRa || "（空）"} / today=${todayStr} / ${r.slice(0, 40)}`);
+      ok("新条目 isDue=false", !!newRa && newRa.slice(0, 10) > todayStr, `${newRa || "（空）"} <= ${todayStr} 即为 DUE`);
+      const oldFm = read(home, "entries/20260110-000009-rs01.md");
+      ok("旧条目仍 superseded", oldFm.includes("status: superseded"), oldFm.match(/^status: (.*)$/m)?.[1]);
+      ok("旧条目 superseded_by 指向新条目", !!nid && oldFm.includes(`superseded_by: ${nid}`), oldFm.match(/^superseded_by: (.*)$/m)?.[1]);
+      return;
+    }
+    case "summary-add-cwd-fallback": {
+      const L = await load(home, AUTO_OFF);
+      const a = out(await L.call("living_memory_update", { action: "summary_add", title: "cwd 推导小节", body: "按 cwd 目录名建节的正文。" }, mkCtx("/tmp/proj-demo")));
+      const md1 = read(home, "summary.md");
+      ok("缺 project 时按 cwd 目录名建节", md1.includes("## proj-demo") && md1.includes("cwd 推导小节"), a.slice(0, 60));
+      const b = out(await L.call("living_memory_update", { action: "summary_add", project: "显式项目", title: "显式项目小节", body: "显式 project 的正文。" }, mkCtx("/tmp/proj-demo")));
+      const seg = read(home, "summary.md").split("## 显式项目")[1]?.split("\n## ")[0] ?? "";
+      ok("显式 project 优先", seg.includes("显式项目小节"), b.slice(0, 60));
+      const c = out(await L.call("living_memory_update", { action: "summary_add", title: "无 cwd 小节", body: "不该落盘的正文。" }, mkCtx("")));
+      ok("cwd 与 project 都缺 → 明确报错", /无法从当前目录推导/.test(c) && !read(home, "summary.md").includes("无 cwd 小节"), c.slice(0, 80));
       return;
     }
     default:

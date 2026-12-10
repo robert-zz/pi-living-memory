@@ -3,16 +3,20 @@
  * 依赖 config / paths / text / todo-store / summary-store；锁、读写与 IO 都在调用时。
  */
 
+import * as path from "node:path";
+
 import { cfg, logger } from "./config";
 import { SUMMARY_FILE, TODO_FILE, withFileLockSync } from "./paths";
 import { normText } from "./text";
 import { DONE_MARK_RE, parseTodoMeta, todoStore, todoSuffix, type TodoMeta } from "./stores/todo-store";
 import { summaryStore } from "./stores/summary-store";
 
-function opSummaryAdd(project: string, title: string, body: string): string {
-  const proj = (project || "").trim();
+function opSummaryAdd(project: string, title: string, body: string, cwd?: string): string {
+  // 显式 project 优先；缺省按 cwd 目录名推导（与 brief/scope 的 path.basename(cwd) 同口径）
+  const proj = (project || "").trim() || path.basename((cwd || "").trim() || ".");
   const t = (title || "").trim();
-  if (!proj || !t) return "summary_add 必须带 project（`## ` 节名关键词）与 title。";
+  if (proj === ".") return "summary_add 缺 project 且无法从当前目录推导（请显式传 `## ` 节名关键词）——title/body 亦必填。";
+  if (!t) return "summary_add 必须带 title（小节标题）；body 亦必填。";
   if (!body.trim()) return "summary_add 必须带 body（正文，按 `- ` 条目写入）。";
   const { num, created } = summaryStore.add(proj, t, body);
   logger.activity(`summary add ${proj} :: ${t} (#${num})`);
@@ -181,8 +185,8 @@ export function lockedTodoDelete(match: string): string {
 export function lockedArchiveDone(): number {
   return withFileLockSync(TODO_FILE, () => todoStore.archiveDone());
 }
-export function lockedSummaryAdd(project: string, title: string, body: string): string {
-  return withFileLockSync(SUMMARY_FILE, () => opSummaryAdd(project, title, body));
+export function lockedSummaryAdd(project: string, title: string, body: string, cwd?: string): string {
+  return withFileLockSync(SUMMARY_FILE, () => opSummaryAdd(project, title, body, cwd));
 }
 export function lockedSummaryUpdate(match: string, body: string): string {
   return withFileLockSync(SUMMARY_FILE, () => opSummaryUpdate(match, body));
