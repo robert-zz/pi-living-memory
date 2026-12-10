@@ -100,6 +100,7 @@ export const CASES: Meta[] = [
   { id: "extract-gate-replay-stats", title: "抽取闸回放：误杀率 / 闸期望不符 / pass 案被闸候选的纯函数口径", seed: "empty" },
   { id: "extract-outcome-30d", title: "抽取产出：近 30 天抽取/确认/过期/被改写按磁盘统计", seed: "basic" },
   { id: "supersede-review-not-due", title: "纠正：supersede 新条目不继承已到期的复核日 / 硬期限", seed: "basic" },
+  { id: "renew-clears-expired-expiry", title: "续期：renew 清掉已过期的 expires_at / 未来硬期限保留", seed: "basic" },
   { id: "summary-add-cwd-fallback", title: "实况：summary_add 缺 project 时按 cwd 目录名建节", seed: "basic" },
   { id: "time-local-date", title: "时间：条目 id 与 YYYY-MM-DD 一律走本地日", seed: "basic" },
 ];
@@ -2011,6 +2012,51 @@ async function body(id: string, home: string) {
       const oldFm = read(home, "entries/20260110-000009-rs01.md");
       ok("旧条目仍 superseded", oldFm.includes("status: superseded"), oldFm.match(/^status: (.*)$/m)?.[1]);
       ok("旧条目 superseded_by 指向新条目", !!nid && oldFm.includes(`superseded_by: ${nid}`), oldFm.match(/^superseded_by: (.*)$/m)?.[1]);
+      return;
+    }
+    case "renew-clears-expired-expiry": {
+      const day = 86_400_000;
+      const A = "20260110-000011-rn11";
+      const B = "20260110-000012-rn12";
+      const C = "20260110-000013-rn13";
+      const D = "20260110-000014-rn14";
+      // A：硬期限已过期 → 不给 expires_at 续期时必须清成空串，否则续了复核日仍永久到期
+      writeEntry(home, { id: A, kind: "constraint", subject: "过期硬期限甲", review_after: "2026-01-14", expires_at: "2026-01-10", body: "过期硬期限的正文。" });
+      // B：硬期限仍在未来 → 省略参数时保留（autoRenewAlive 走的正是这条路）
+      writeEntry(home, { id: B, kind: "constraint", subject: "未来硬期限乙", review_after: "2026-01-14", expires_at: "2027-01-01", body: "未来硬期限的正文。" });
+      // C：硬期限仍在未来 + 调用方显式给空串 → 显式意图优先，必须清掉
+      writeEntry(home, { id: C, kind: "constraint", subject: "显式清空丙", review_after: "2026-01-14", expires_at: "2027-01-01", body: "显式清空的正文。" });
+      // D：autoRenewAlive 的真回归网：到期 + 未来硬期限 + 有召回使用信号
+      writeEntry(home, { id: D, kind: "outcome", subject: "自动续期丁", review_after: "2026-01-14", expires_at: "2027-01-01", body: "自动续期的正文。" });
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const { systemClock } = await import("./under-test/src/config.ts");
+      const { isDue } = await import("./under-test/src/time.ts");
+      const todayStr = "2026-01-15";
+      const frozen = Date.parse(`${todayStr}T00:00:00Z`);
+      setClock({ now: () => frozen, today: () => todayStr });
+      // usage.log 时间戳按冻结时钟往回推：首行 40 天前（历史满 7 天），D 在 30 / 10 天前各被召回一次
+      const stamp = (daysAgo: number) => new Date(frozen - daysAgo * day).toISOString();
+      fs.writeFileSync(
+        path.join(mem(home), "usage.log"),
+        `[${stamp(40)}] recall 20260101-000001-a1b2\n[${stamp(30)}] recall ${D}\n[${stamp(10)}] recall ${D}\n`,
+      );
+      const ea = (id: string) => (read(home, `entries/${id}.md`).match(/^expires_at: (.*)$/m)?.[1] ?? "").trim();
+
+      const ra = out(await L.call("living_memory_update", { action: "renew", id: A }));
+      ok("已过期的 expires_at 续期后清成空串", ea(A) === "", `${ea(A) || "（空）"} / ${ra.split("\n")[0].slice(0, 40)}`);
+      ok("清掉过期硬期限后不再到期", !isDue({ review_after: "2026-02-14", expires_at: ea(A) }), `expires_at=${ea(A) || "（空）"} / today=${todayStr}`);
+
+      const rb = out(await L.call("living_memory_update", { action: "renew", id: B }));
+      ok("省略参数时未到期的硬期限保留", ea(B) === "2027-01-01", `${ea(B) || "（空）"} / ${rb.split("\n")[0].slice(0, 40)}`);
+
+      const rc = out(await L.call("living_memory_update", { action: "renew", id: C, expires_at: "" }));
+      ok("显式传空串覆盖未来硬期限", ea(C) === "", `${ea(C) || "（空）"} / ${rc.split("\n")[0].slice(0, 40)}`);
+
+      const { autoRenewAlive } = await import("./under-test/src/lifecycle.ts");
+      const auto = autoRenewAlive(20, false);
+      ok("自动续期不动未来硬期限", auto.renewed.includes(D) && ea(D) === "2027-01-01", `${JSON.stringify(auto.renewed)} / expires_at=${ea(D) || "（空）"}`);
+      setClock(systemClock);
       return;
     }
     case "summary-add-cwd-fallback": {

@@ -6,7 +6,8 @@
 
 ### Fixed
 
-- **supersede 不再继承已到期的复核日 / 硬期限**：新条目的 `review_after` 按 `explicit` 与旧条目 `kind` 重新起算，`expires_at` 只在仍晚于今天时保留，否则清空——修掉「旧条目正因为到期才被纠正，纠正出的新条目立刻又是 DUE」的洞（`renew` 不传 `expiresAt` 时原本也清不掉该字段）。
+- **supersede 不再继承已到期的复核日 / 硬期限**：新条目的 `review_after` 按 `explicit` 与旧条目 `kind` 重新起算，`expires_at` 只在仍晚于今天时保留，否则清空——修掉「旧条目正因为到期才被纠正，纠正出的新条目立刻又是 DUE」的洞。
+- **`renew` 不带 `expires_at` 时现在会清掉已过期的值**：旧的 `expires_at` 若仍在未来则保留（`autoRenewAlive` 不传该参数，一刀切清空会抹掉未来硬期限），已过期或为空则写成空串——修掉「续了复核日却仍永久到期、只能 supersede 或手改 frontmatter」的粘滞；调用方显式传值（含显式空串）一律照用。
 - **`summary_add` 缺 `project` 时按当前 cwd 目录名推导**：显式 `project` 仍优先；`cwd` 为空或推导不出（如 `/`）时明确报错，不再把内容写进空节。
 - **日期函数对非法输入不再静默返回 `NaN-NaN-NaN`**：`addDaysTo` 首行校验 `YYYY-MM-DD`，非法即回空串（本仓「不设复核日」的契约值）。
 - **条目 id 随机后缀补足 4 位**：`Math.random()` 小时十六进制串可能不足 4 位，会让 id 过不了 `triage` 的 `ENTRY_ID_RE`（`[0-9a-f]{4}`），工程实况条目因此绕过 project-detail 闸。

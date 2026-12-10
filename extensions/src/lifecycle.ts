@@ -91,8 +91,10 @@ export function opRenew(e: Entry, reviewAfter?: string, expiresAt?: string): str
   const resurrect = e.meta.status === "expired";
   if (!resurrect && !ACTIVE.has(e.meta.status)) return `${e.meta.id} status=${e.meta.status}，非活动条目，不能续期。`;
   const ra = reviewAfter || addDays(30);
-  const patch: Meta = { review_after: ra };
-  if (expiresAt) patch.expires_at = expiresAt;
+  // expiresAt 省略时不能一刀切清空（autoRenewAlive 不传该参数，清空会抹掉未来硬期限）；
+  // 只清掉已经过期的值，让 renew 真正能解除到期状态。显式传值（含显式空串）一律照用。
+  const keepExpires = e.meta.expires_at && e.meta.expires_at.slice(0, 10) > today() ? e.meta.expires_at : "";
+  const patch: Meta = { review_after: ra, expires_at: expiresAt !== undefined ? expiresAt : keepExpires };
   if (resurrect) {
     const reviveFields: Meta = { confirmed_at: "", ...patch };
     Object.assign(e.meta, { status: "explicit", ...reviveFields });
