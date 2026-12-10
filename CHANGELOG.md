@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+时间口径收口：纠正文案不再一出生就到期，日期串与 id 统一本地日。
+
+### Fixed
+
+- **supersede 不再继承已到期的复核日 / 硬期限**：新条目的 `review_after` 按 `explicit` 与旧条目 `kind` 重新起算，`expires_at` 只在仍晚于今天时保留，否则清空——修掉「旧条目正因为到期才被纠正，纠正出的新条目立刻又是 DUE」的洞（`renew` 不传 `expiresAt` 时原本也清不掉该字段）。
+- **`summary_add` 缺 `project` 时按当前 cwd 目录名推导**：显式 `project` 仍优先；`cwd` 为空或推导不出（如 `/`）时明确报错，不再把内容写进空节。
+- **日期函数对非法输入不再静默返回 `NaN-NaN-NaN`**：`addDaysTo` 首行校验 `YYYY-MM-DD`，非法即回空串（本仓「不设复核日」的契约值）。
+- **条目 id 随机后缀补足 4 位**：`Math.random()` 小时十六进制串可能不足 4 位，会让 id 过不了 `triage` 的 `ENTRY_ID_RE`（`[0-9a-f]{4}`），工程实况条目因此绕过 project-detail 闸。
+
+### Changed
+
+- **条目 id 与所有 `YYYY-MM-DD` 统一为本地日**：`YYYYMMDD-HHMMSS-xxxx` 与 `review_after` / `expires_at` / todo 的 `done:` 戳 / summary 归档戳都按本地日历日生成（此前是 UTC 日，本地 00:00–08:00 会写成昨天）；完整 ISO 时间戳（`obtained_at` / `confirmed_at` / `activity.log` / `usage.log`）仍是 UTC 时刻，月度轮转桶仍是 UTC 月。
+- **升级后 1 天内新旧 id 的列表顺序可能差一位**：UTC 派生的旧 id 与本地日新 id 在字典序上交错，无功能影响。
+- **测试编排器钉死 `TZ=Asia/Shanghai`**：`time-local-date` 需要「本地日 ≠ UTC 日」才有分辨力，CI 的 `TZ=UTC` 下原本会静默空转；用例内另加守卫断言，钉死失效直接红。
+
 ## [0.3.2] - 2026-12-03
 
 观测补洞与解析健壮性：硬闸误杀率可离线量化，抽取产出与简报成本可观测，备份过期会提醒。

@@ -93,6 +93,8 @@ flowchart TB
 
 **时间口径**：条目 id（`YYYYMMDD-HHMMSS-xxxx`）与所有 `YYYY-MM-DD` 日期（`review_after` / `expires_at` / todo 的 `done:` 戳 / summary 归档戳）一律**本地日**——UTC 串在本地 00:00–08:00 会写成昨天；完整 ISO 时间戳（`obtained_at` / `confirmed_at` / `activity.log` / `usage.log`）仍是 UTC 时刻。
 
+例外是**月度桶**：`activity-YYYY-MM.log` / `usage-YYYY-MM.log` 轮转文件名与 `purge_expired` 的过期月度分桶（`expired/index-YYYY-MM.md`）仍按 **UTC 月**切分，跨月午夜前后可能落到相邻月份桶里，属可接受（只影响归档文件归月，不影响条目日期语义）。
+
 ## 2. 写入时序：一次 `remember`
 
 ```mermaid

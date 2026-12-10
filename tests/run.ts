@@ -15,6 +15,9 @@ import { PLUGIN_VERSION } from "../extensions/src/version.ts";
 import { pathToFileURL } from "node:url";
 import { CASES } from "./cases.ts";
 
+// 时间口径用例要求「本地日 ≠ UTC 日」才有分辨力：钉死时区，否则 UTC 环境（CI）下该用例空转
+process.env.TZ = "Asia/Shanghai";
+
 const SELF = new URL(import.meta.url).pathname;
 const args = process.argv.slice(2);
 const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;

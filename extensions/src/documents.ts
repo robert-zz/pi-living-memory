@@ -1,6 +1,6 @@
 /**
  * 文档层：summary.md 小节增改 / 归档与归档检索、todo.md 待办增删改勾选、简报用待办摘录、跨进程锁包装。
- * 依赖 config / paths / text / todo-store / summary-store；锁、读写与 IO 都在调用时。
+ * 依赖 config / paths / text / todo-store / summary-store（+ node:path 的 basename）；锁、读写与 IO 都在调用时。
  */
 
 import * as path from "node:path";

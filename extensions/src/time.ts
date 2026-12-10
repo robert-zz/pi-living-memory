@@ -35,6 +35,7 @@ export function defaultReviewAfter(basis: string, kind = ""): string {
 
 /** 在给定 YYYY-MM-DD 上加减天数（纯日历运算：按日历日 setDate 再取本地日，与时区无关） */
 export function addDaysTo(day: string, n: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(day || "")) return "";
   const [y, m, d] = day.slice(0, 10).split("-").map(Number);
   const t = new Date(y, m - 1, d);
   t.setDate(t.getDate() + n);

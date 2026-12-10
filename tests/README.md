@@ -4,7 +4,7 @@
 
 ```bash
 cd ~/Projects/pi-extensions/pi-living-memory/tests
-bun run.ts              # 全部 21 个用例（约 3s）
+bun run.ts              # 全部 91 个用例 / 453 断言（约 9s）
 bun run.ts --only brief # 单条
 bun run.ts --list       # 列出用例
 ```
@@ -25,10 +25,10 @@ bun run.ts --list       # 列出用例
 | `run.ts` | 编排：选例 → 建临时 HOME → 子进程跑 → 汇总断言，退出码 |
 | `setup.ts` | 建临时库、拷扩展、改写 `STORE`、符号链接依赖、生成最小 `pi`/`ctx` 桩 |
 | `harness.ts` | 造数据种子（`basic`/`bulk`/`empty`/`lint`/`bigEntry`/`routing`）与 `load` / `call` / `out` / `read` 小工具 |
-| `cases.ts` | 21 个用例：断言 + 说明 |
+| `cases.ts` | 91 个用例：断言 + 说明 |
 | `under-test/` | 运行时生成的扩展副本与 `node_modules` 软链，随时可删 |
 
-## 覆盖的 21 个用例（94 断言）
+## 覆盖的用例（全量 91 个 / 453 断言；下表是早期核心用例的关键断言，全表见 `bun run.ts --list`）
 
 | 用例 | 关键断言 |
 |---|---|

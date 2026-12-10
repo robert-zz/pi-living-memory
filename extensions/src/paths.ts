@@ -45,7 +45,7 @@ export function entryPath(id: string) {
   return path.join(ENTRIES_DIR, `${id}.md`);
 }
 export function newId(): string {
-  return `${localStamp(clock.now())}-${Math.random().toString(16).slice(2, 6)}`;
+  return `${localStamp(clock.now())}-${Math.random().toString(16).slice(2, 6).padEnd(4, "0")}`;
 }
 
 export function isPaused() {

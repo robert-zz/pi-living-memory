@@ -46,6 +46,8 @@ export function opSupersede(e: Entry, text: string, note?: string): string {
   }
   const old = e.meta;
   const nid = newId();
+  // 旧条目能被纠正说明复核日已到：新条目按 explicit 重新起算，不继承已到期的值；硬期限仍在未来才保留
+  const newExpiresAt = old.expires_at.slice(0, 10) > today() ? old.expires_at : "";
   const nm: Meta = {
     id: nid,
     kind: old.kind,
@@ -55,9 +57,8 @@ export function opSupersede(e: Entry, text: string, note?: string): string {
     source: `${old.source} → 纠正于 ${today()}${note ? `（${note}）` : ""}`,
     obtained_at: new Date(clock.now()).toISOString(),
     confirmed_at: new Date(clock.now()).toISOString(),
-    expires_at: old.expires_at,
-    // 旧条目能被纠正说明复核日已到：新条目按 explicit 重新起算，不继承已到期的值
     review_after: defaultReviewAfter("explicit", old.kind),
+    expires_at: newExpiresAt,
     confidence: "",
     action_impact: old.action_impact || "advice-only",
     supersedes: old.id,

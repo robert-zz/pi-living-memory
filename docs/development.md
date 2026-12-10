@@ -40,7 +40,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
 ```bash
 cd /path/to/pi-living-memory
 # 改 extensions/ 下的代码
-bun tests/run.ts          # 91 用例 / 446 断言，跑在临时 HOME，不碰真库
+bun tests/run.ts          # 91 用例 / 453 断言，跑在临时 HOME，不碰真库
 bun run typecheck         # strict 类型门禁（需先跑 tests 生成 under-test）
 /reload                   # 包路径就是本目录，pi 重新读盘即生效
 git commit -am "..." && git tag v0.x.y
@@ -51,7 +51,7 @@ git commit -am "..." && git tag v0.x.y
 ## 类型门禁
 
 ```bash
-bun tests/run.ts          # 91 用例 / 446 断言；同时把源码复制成 tests/under-test/
+bun tests/run.ts          # 91 用例 / 453 断言；同时把源码复制成 tests/under-test/
 bun run typecheck         # tsc --noEmit（strict）；无输出即通过
 ```
 
@@ -77,5 +77,7 @@ bun run typecheck         # tsc --noEmit（strict）；无输出即通过
 ## 测试组织
 
 `tests/` 下每个用例一个临时 `HOME` + 独立子进程。新增行为请补用例，尤其是「静默失败」类——上面那个闭包作用域 bug 就是被一条画像断言意外抓出来的，否则会一直潜伏。
+
+编排器 `tests/run.ts` 在任何 `Date` 使用之前把 `process.env.TZ` 钉成 `Asia/Shanghai`（子进程按 `env` 继承），因为 `time-local-date` 需要「本地日 ≠ UTC 日」才有分辨力——CI 常跑在 `TZ=UTC` 下，不钉死该用例会静默空转；用例里另有一条「测试时区已钉死为 +0800」守卫断言，钉死失效会直接红。因此**单跑** `bun tests/cases.ts <id>` 时必须先手动 `TZ=Asia/Shanghai`。
 
 发版见 [publishing.md](./publishing.md)。
