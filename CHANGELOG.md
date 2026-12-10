@@ -1,8 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.3] - 2026-12-10
 
-时间口径收口：纠正文案不再一出生就到期，日期串与 id 统一本地日。
+到期治理收官：到期条目按召回使用自动续期，`due=true` 直接给建议动作；日期串与 id 统一为本地日，纠正文案不再一出生就到期。
+
+### Added
+
+- **`due=true` 每条到期项后直接给「建议动作 + 理由」**：`extensions/src/review.ts` 的六条规则 first-match——信号门槛 → 关系类/需确认类 → 近 90 天召回 ≥2 个不同日期 → 有引文溯源（`source` 含 `引文「`）→ 同 kind+subject 冲突 → 其余 `expire`；渲染成 `→ 建议 renew：近 90 天召回 2 次` / `→ 建议 expire：近 90 天未召回、无引文溯源` / `→ 需人工确认：…`，首行给分档计数（`建议 renew A · 建议 expire B · 需人工 C`）。建议只读索引行、`usage.log` 批量读一次（`usedTimesBatch`），不装载正文；`due=true` 零命中时提示「另有 N 条 7 日内到期」。自动化边界不变：**建议只是建议**，`expire` / `confirm` / `supersede` 仍需人执行，`relation` 与 `needs-confirm` 永不自动判；信号不满 7 天一律只给「需人工确认」。
 
 ### Fixed
 
@@ -14,6 +18,8 @@
 
 ### Changed
 
+- **`usage.log` 召回使用信号**：召回命中真进了简报才记一行 `recall <id> …`（同一 id 当天只记一次，进程内去重、不为它多读一次盘）；不写条目、不动索引——`entryStore.put` 会让简报要读的索引缓存失效，也不复用条目的 `evidence`（那是抽取复现证据，混进使用信号会污染转正判定）；超过 1 MB 按 `usage-YYYY-MM.log` 轮转，写失败静默（信号不可用不该影响简报）。召回段同时把真正落在行内的命中 id 记账（`recallLineCounted` 增返 `ids`，截断砍掉的条目不算），页脚「召回 N 条」口径不变；`due=true` 的建议与自动续期都以它作信号来源。
+- **`session_start` 对到期条目自动续期**：已到期 + 活动 + 近 90 天至少 2 个不同日期被召回使用 → 续期 30 天（单轮上限 20 条，批量读一次 `usage.log`），`activity.log` 记 `auto-renew n=N days=30 signal=D` 并弹一条开屏通知；信号不满 7 天整体不动作，只在开屏提示「召回使用信号仅 N 天」。方向保守：**只延长复核期，不自动 `expire`、不自动 `confirm`**。
 - **条目 id 与所有 `YYYY-MM-DD` 统一为本地日**：`YYYYMMDD-HHMMSS-xxxx` 与 `review_after` / `expires_at` / todo 的 `done:` 戳 / summary 归档戳都按本地日历日生成（此前是 UTC 日，本地 00:00–08:00 会写成昨天）；完整 ISO 时间戳（`obtained_at` / `confirmed_at` / `activity.log` / `usage.log`）仍是 UTC 时刻，月度轮转桶仍是 UTC 月。
 - **升级后 1 天内新旧 id 的列表顺序可能差一位**：UTC 派生的旧 id 与本地日新 id 在字典序上交错，无功能影响。
 - **测试编排器钉死 `TZ=Asia/Shanghai`**：`time-local-date` 需要「本地日 ≠ UTC 日」才有分辨力，CI 的 `TZ=UTC` 下原本会静默空转；用例内另加守卫断言，钉死失效直接红。

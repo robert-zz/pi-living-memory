@@ -4,8 +4,15 @@
 
 ```bash
 npm login --auth-type=web     # 浏览器完成登录（CLI 侧不再要求本地 OTP）
-npm pack --dry-run            # 看清单与体积（0.2.0：493 KB / 38 个文件）
-npm version patch             # bump 版本（已发布版本不可覆盖）
+npm pack --dry-run            # 看清单与体积
+#   0.2.0：493 KB / 38 个文件
+#   0.3.3：561 kB / 52 个文件（解包 943 kB；含 5 个 tests/ 文件，不含 benchmarks/ 与 docs/img/*.gif）
+# 版本号手改两处（tests/run.ts 有断言防漂移）：package.json 的 version + extensions/src/version.ts 的 PLUGIN_VERSION
+# 不要用 npm version：它只改 package.json 一处，prepublishOnly 的 bun tests/run.ts 会因两处版本不一致直接红
+git commit -am "chore(release): X.Y.Z"
+git tag -a vX.Y.Z -m "X.Y.Z"  # 必须是 annotated tag（照 v0.3.1 / v0.3.2）
+git push origin main && git push origin vX.Y.Z
+
 npm stage publish             # 只是暂存；发布见下节「2FA 与 staged publishing」
 ```
 
