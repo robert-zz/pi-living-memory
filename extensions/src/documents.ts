@@ -15,7 +15,7 @@ function opSummaryAdd(project: string, title: string, body: string, cwd?: string
   // 显式 project 优先；缺省按 cwd 目录名推导（与 brief/scope 的 path.basename(cwd) 同口径）
   const proj = (project || "").trim() || path.basename((cwd || "").trim() || ".");
   const t = (title || "").trim();
-  if (proj === ".") return "summary_add 缺 project 且无法从当前目录推导（请显式传 `## ` 节名关键词）——title/body 亦必填。";
+  if (!proj || proj === ".") return "summary_add 缺 project 且无法从当前目录推导（请显式传 `## ` 节名关键词）——title/body 亦必填。";
   if (!t) return "summary_add 必须带 title（小节标题）；body 亦必填。";
   if (!body.trim()) return "summary_add 必须带 body（正文，按 `- ` 条目写入）。";
   const { num, created } = summaryStore.add(proj, t, body);

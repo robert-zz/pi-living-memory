@@ -34,7 +34,7 @@ sends the tail of each conversation to *your own* model provider for memory extr
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 88 cases, 429 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 91 cases, 446 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -137,10 +137,10 @@ Valid values:
 
 | Field | Rule |
 | --- | --- |
-| `id` | required, non-empty; the same id in several files is an error |
+| `id` | required, non-empty; the same id in several files is an error; generated ids are `YYYYMMDD-HHMMSS-xxxx` in **local time** |
 | `kind` | `preference` / `constraint` / `commitment` / `relation` / `correction` / `decision` / `outcome` |
 | `status` | `explicit` / `event` / `inference` / `confirmed` / `superseded` / `expired` (the first four count as active) |
-| `obtained_at` / `confirmed_at` / `expires_at` / `review_after` | parseable by `Date.parse`; **empty is legal** (an inference has no `confirmed_at`, `expires_at` / `review_after` are often empty) |
+| `obtained_at` / `confirmed_at` / `expires_at` / `review_after` | parseable by `Date.parse`; **empty is legal** (an inference has no `confirmed_at`, `expires_at` / `review_after` are often empty). `YYYY-MM-DD` values (`expires_at` / `review_after`, todo `done:` stamps, summary stamps) are **local days**; `obtained_at` / `confirmed_at` stay UTC instants |
 | `scope` | comma-separated, each item `global` / `workspace:<name>` / `project:<name>`; empty is a warning only |
 | `action_impact` | `advice-only` / `reminder` / `needs-confirm` (may be empty) |
 | `confidence` | finite number 0-1 (may be empty) |
@@ -260,7 +260,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (88 cases / 429 assertions, about 5s)
+bun tests/run.ts            # all (91 cases / 446 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

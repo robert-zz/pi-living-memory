@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { clock } from "./config";
+import { clock, localStamp } from "./config";
 
 /** 库根：加载期定一次（pi 扩展按 os.homedir() 找库，测试用临时 HOME 隔离） */
 export const STORE = path.join(os.homedir(), ".pi", "agent", "memory");
@@ -45,10 +45,7 @@ export function entryPath(id: string) {
   return path.join(ENTRIES_DIR, `${id}.md`);
 }
 export function newId(): string {
-  const d = new Date(clock.now());
-  const p = (n: number) => String(n).padStart(2, "0");
-  const stamp = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
-  return `${stamp}-${Math.random().toString(16).slice(2, 6)}`;
+  return `${localStamp(clock.now())}-${Math.random().toString(16).slice(2, 6)}`;
 }
 
 export function isPaused() {

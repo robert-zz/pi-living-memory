@@ -91,6 +91,8 @@ flowchart TB
 
 要点：**简报只读三个索引**（token 成本与库规模脱钩），**正文只在需要时读**（详情、查重候选用、关键词命中）。索引都带戳（`目录 mtime+文件数` 或 `文件 mtime+size`），一旦失配就重建，所以永远可以放心删。
 
+**时间口径**：条目 id（`YYYYMMDD-HHMMSS-xxxx`）与所有 `YYYY-MM-DD` 日期（`review_after` / `expires_at` / todo 的 `done:` 戳 / summary 归档戳）一律**本地日**——UTC 串在本地 00:00–08:00 会写成昨天；完整 ISO 时间戳（`obtained_at` / `confirmed_at` / `activity.log` / `usage.log`）仍是 UTC 时刻。
+
 ## 2. 写入时序：一次 `remember`
 
 ```mermaid

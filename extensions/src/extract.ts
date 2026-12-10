@@ -14,6 +14,7 @@ import { ACTIVITY, EXTRACT_FAIL_FILE, EXTRACT_GATE_FILE, ensureDirs, isPaused, n
 import { entryStore } from "./stores/entry-store";
 import { AUTO_FACT_CONF, appendEvidence, autoFactable, autoTriage, isPluginInternal, isProjectDetail, today } from "./ops";
 import { brief } from "./brief";
+import { addDays } from "./time";
 import { textOf } from "./text";
 
 /** 失败台账保留条数：只留最近 50 条，旧记录滚掉 */
@@ -569,7 +570,7 @@ async function runExtraction(text: string, userText: string, ctx: any, reason: s
         obtained_at: new Date(clock.now()).toISOString(),
         confirmed_at: autoFact ? new Date(clock.now()).toISOString() : "",
         expires_at: "",
-        review_after: new Date(clock.now() + 14 * 86400e3).toISOString().slice(0, 10),
+        review_after: addDays(14),
         confidence: String(confidence),
         action_impact: "advice-only",
         supersedes: "",

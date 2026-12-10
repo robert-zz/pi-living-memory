@@ -101,6 +101,7 @@ export const CASES: Meta[] = [
   { id: "extract-outcome-30d", title: "抽取产出：近 30 天抽取/确认/过期/被改写按磁盘统计", seed: "basic" },
   { id: "supersede-review-not-due", title: "纠正：supersede 新条目不继承已到期的复核日", seed: "basic" },
   { id: "summary-add-cwd-fallback", title: "实况：summary_add 缺 project 时按 cwd 目录名建节", seed: "basic" },
+  { id: "time-local-date", title: "时间：条目 id 与 YYYY-MM-DD 一律走本地日", seed: "basic" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -2003,6 +2004,39 @@ async function body(id: string, home: string) {
       ok("显式 project 优先", seg.includes("显式项目小节"), b.slice(0, 60));
       const c = out(await L.call("living_memory_update", { action: "summary_add", title: "无 cwd 小节", body: "不该落盘的正文。" }, mkCtx("")));
       ok("cwd 与 project 都缺 → 明确报错", /无法从当前目录推导/.test(c) && !read(home, "summary.md").includes("无 cwd 小节"), c.slice(0, 80));
+      return;
+    }
+    case "time-local-date": {
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const { localDate, systemClock } = await import("./under-test/src/config.ts");
+      const { addDays, addDaysTo, defaultReviewAfter } = await import("./under-test/src/time.ts");
+      // 取一个「UTC 日必然与本地日不同」的本地时刻：本地在 UTC 以东取 00:00（UTC 还在昨天），以西取 23:00（UTC 已到明天）。
+      // 单取本地 03:00 只在东侧成立（西侧 03:00 的 UTC 仍同日），TZ=-05:00 下断言会假失败。
+      const eastward = new Date(2026, 0, 1, 3, 0, 0).getTimezoneOffset() < 0;
+      const ms = new Date(2026, 0, 1, eastward ? 0 : 23, 0, 0).getTime();
+      const utcDay = new Date(ms).toISOString().slice(0, 10);
+      ok("localDate 用本地日", localDate(ms) === "2026-01-01", `${localDate(ms)} / 本地时刻 ${new Date(ms).toString().slice(0, 33)}`);
+      if (new Date(ms).getTimezoneOffset() !== 0)
+        ok("与 UTC 口径确实不同", localDate(ms) !== utcDay, `local=${localDate(ms)} utc=${utcDay} 偏移=${-new Date(ms).getTimezoneOffset()} 分钟`);
+
+      // 旧实现（UTC 口径）：id 是 20251231-… 或 20260102-…，newId 断言会失败
+      setClock({ now: () => ms, today: () => "2026-01-01" });
+      const r = out(await L.call("remember", { kind: "decision", subject: "本地日 id 主题", text: "本地凌晨写入的条目正文：id 与复核日都按本地日。", basis: "explicit", source: "test" }));
+      const id = r.match(/(\d{8}-\d{6}-\w{4})/)?.[1] ?? "";
+      ok("newId 用本地日", id.startsWith("20260101-"), `${id || "（无 id）"} / utc 口径会是 ${utcDay.replace(/-/g, "")}-…`);
+      ok("id 落盘文件名与 id 一致", !!id && exists(home, `entries/${id}.md`), id);
+      const ra = (read(home, `entries/${id}.md`).match(/^review_after: (.*)$/m)?.[1] ?? "").trim();
+      ok("review_after 也是本地日 + 60 天", ra === "2026-03-02", ra);
+
+      // 日期算术按 clock.today() 的日历日加减，与注入的 now()（UTC 零点）无关
+      setClock({ now: () => Date.parse("2026-03-05T00:00:00Z"), today: () => "2026-03-05" });
+      ok("addDays(0) = 冻结的 today", addDays(0) === "2026-03-05", addDays(0));
+      ok("addDays(30) 跨月", addDays(30) === "2026-04-04", addDays(30));
+      ok("addDaysTo 不依赖时钟", addDaysTo("2026-03-05", 30) === "2026-04-04", addDaysTo("2026-03-05", 30));
+      ok("defaultReviewAfter(constraint) = today + 180", defaultReviewAfter("explicit", "constraint") === addDays(180), `${defaultReviewAfter("explicit", "constraint")} / ${addDays(180)}`);
+      setClock(systemClock);
+      ok("恢复墙钟后 today() 回到当天", localDate(Date.now()) === (await import("./under-test/src/time.ts")).today(), `${localDate(Date.now())}`);
       return;
     }
     default:

@@ -124,15 +124,29 @@ export function refreshConfig(): Config {
   return cfg;
 }
 
+/** 本地日期串 YYYY-MM-DD（用户视角的「今天」；UTC 串在本地 00:00–08:00 会差一天） */
+export function localDate(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** 本地 id 时间戳 YYYYMMDD-HHMMSS（getHours/getMinutes/getSeconds，不是 UTC） */
+export function localStamp(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
 /** 策略层的唯一时间来源：now() 用毫秒，today() 用「今天」的日期串 */
 export interface Clock {
   now(): number;
   today(): string;
 }
-/** 默认时钟 = 墙上时钟；today() 与原 today() 同口径（UTC ISO 前 10 位，不是本地日期） */
+/** 默认时钟 = 墙上时钟；today() 用本地日（UTC ISO 前 10 位在本地 00:00–08:00 会写成昨天） */
 export const systemClock: Clock = {
   now: () => Date.now(),
-  today: () => new Date().toISOString().slice(0, 10),
+  today: () => localDate(Date.now()),
 };
 /** 当前活动时钟：只改这里，clock 门面引用不变 */
 let activeClock: Clock = systemClock;

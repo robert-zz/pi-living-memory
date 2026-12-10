@@ -104,10 +104,10 @@ pi install /path/to/pi-living-memory
 
 | 字段 | 规则 |
 |---|---|
-| `id` | 必填，非空；同一 id 出现在多个文件会报 error |
+| `id` | 必填，非空；同一 id 出现在多个文件会报 error；自动生成的 id 是**本地时间**的 `YYYYMMDD-HHMMSS-xxxx` |
 | `kind` | `preference` / `constraint` / `commitment` / `relation` / `correction` / `decision` / `outcome` |
 | `status` | `explicit` / `event` / `inference` / `confirmed` / `superseded` / `expired`（前四个算「活动」） |
-| `obtained_at` / `confirmed_at` / `expires_at` / `review_after` | 可被 `Date.parse` 解析；**留空合法**（推断本无 `confirmed_at`，`expires_at`/`review_after` 常空） |
+| `obtained_at` / `confirmed_at` / `expires_at` / `review_after` | 可被 `Date.parse` 解析；**留空合法**（推断本无 `confirmed_at`，`expires_at`/`review_after` 常空）。`YYYY-MM-DD` 口径（`expires_at`/`review_after`、todo 的 `done:` 戳、summary 归档戳）一律**本地日**；`obtained_at`/`confirmed_at` 仍是 UTC 时刻 |
 | `scope` | 逗号分隔多值，每项为 `global` / `workspace:<名>` / `project:<名>`；为空只 warn |
 | `action_impact` | `advice-only` / `reminder` / `needs-confirm`（可空） |
 | `confidence` | 0–1 的有限数字（可空） |
@@ -208,7 +208,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（88 用例 / 429 断言，约 5s）
+bun tests/run.ts            # 全部（91 用例 / 446 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

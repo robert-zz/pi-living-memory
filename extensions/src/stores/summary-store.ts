@@ -6,7 +6,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { clock } from "../config";
+import { clock, localDate } from "../config";
 import { IDX_VERSION, SUMMARY_ARCHIVE_FILE, SUMMARY_FILE, SUMMARY_INDEX_FILE, ensureDirs, writeAtomic } from "../paths";
 
 // ---------- summary.md / summary-index.json / summary-archive.md 存储 ----------
@@ -165,7 +165,7 @@ class FileSummaryStore implements SummaryStore {
     const moved: SummaryArchiveMove[] = move.map((s) => ({ num: s.num, title: s.title }));
     if (dryRun) return { sections: sections.length, moved };
     const moveNums = new Set(move.map((s) => s.num));
-    const stamp = new Date(clock.now()).toISOString().slice(0, 10);
+    const stamp = localDate(clock.now());
     const out: string[] = [...preamble];
     for (const s of sections) {
       if (!moveNums.has(s.num)) {

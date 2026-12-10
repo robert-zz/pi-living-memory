@@ -6,7 +6,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { clock, logger } from "../config";
+import { clock, localDate, logger } from "../config";
 import { IDX_VERSION, TODO_ARCHIVE_FILE, TODO_FILE, TODO_INDEX_FILE, ensureDirs, writeAtomic } from "../paths";
 
 /** 待办行命中：idx 是 todo.md 行下标（面板与按下标改写都用它） */
@@ -151,7 +151,7 @@ class FileTodoStore implements TodoStore {
     const line = lines[idx] ?? "";
     if (!TODO_LINE_RE.test(line)) return null;
     const body = line.replace(DONE_MARK_RE, "").replace(/^- \[([ xX])\] /, "");
-    lines[idx] = done ? `- [x] ${body} <!-- done: ${new Date(clock.now()).toISOString().slice(0, 10)} -->` : `- [ ] ${body}`;
+    lines[idx] = done ? `- [x] ${body} <!-- done: ${localDate(clock.now())} -->` : `- [ ] ${body}`;
     this.write(lines);
     return lines[idx];
   }

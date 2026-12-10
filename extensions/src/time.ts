@@ -2,7 +2,7 @@
  * 时间口径：today / addDays / isDue 与按 kind 的复核间隔、默认复核日期。
  * 依赖注入层（clock / settings / refreshConfig）；纯函数，模块顶层不做 IO。
  */
-import { clock, getSettings, refreshConfig } from "./config";
+import { clock, getSettings, localDate, refreshConfig } from "./config";
 import type { Meta } from "./manifest";
 
 export function today(): string {
@@ -30,11 +30,20 @@ export function defaultReviewAfter(basis: string, kind = ""): string {
   if (refreshConfig().noAutoReview) return "";
   const days = reviewDays(kind, basis);
   if (!days) return "";
-  return new Date(clock.now() + days * 86400e3).toISOString().slice(0, 10);
+  return addDaysTo(clock.today(), days);
 }
 
+/** 在给定 YYYY-MM-DD 上加减天数（纯日历运算：按日历日 setDate 再取本地日，与时区无关） */
+export function addDaysTo(day: string, n: number): string {
+  const [y, m, d] = day.slice(0, 10).split("-").map(Number);
+  const t = new Date(y, m - 1, d);
+  t.setDate(t.getDate() + n);
+  return localDate(t.getTime());
+}
+
+/** 以「今天」（clock.today()，本地日）为起点的日历加减：与日期串同口径，不受机器时区影响 */
 export function addDays(n: number): string {
-  return new Date(clock.now() + n * 86400e3).toISOString().slice(0, 10);
+  return addDaysTo(clock.today(), n);
 }
 export function isDue(meta: Meta): boolean {
   const t = today();

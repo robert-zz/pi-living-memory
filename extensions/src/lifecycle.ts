@@ -11,7 +11,7 @@ import { ACTIVE, type Entry, type Meta } from "./manifest";
 import { RECOVERY_DIR, newId } from "./paths";
 import { normText } from "./text";
 import { entryStore } from "./stores/entry-store";
-import { defaultReviewAfter, isDue, today } from "./time";
+import { addDays, defaultReviewAfter, isDue, today } from "./time";
 import { usageDaysAvailable, usedTimesBatch } from "./usage";
 
 export function fmt(e: Entry, withBody = true): string {
@@ -89,7 +89,7 @@ export function opRenew(e: Entry, reviewAfter?: string, expiresAt?: string): str
   // 已失效（在 expired/ 或盘上 status=expired）的条目：renew 即复活——搬回 entries/ 并转为 explicit
   const resurrect = e.meta.status === "expired";
   if (!resurrect && !ACTIVE.has(e.meta.status)) return `${e.meta.id} status=${e.meta.status}，非活动条目，不能续期。`;
-  const ra = reviewAfter || new Date(clock.now() + 30 * 86400e3).toISOString().slice(0, 10);
+  const ra = reviewAfter || addDays(30);
   const patch: Meta = { review_after: ra };
   if (expiresAt) patch.expires_at = expiresAt;
   if (resurrect) {
@@ -133,7 +133,7 @@ export function autoRenewAlive(limit = 20, dry = true): { renewed: string[]; ski
   const skipped = due.length - alive.length;
   const target = alive.slice(0, limit);
   if (dry) return { renewed: target.map((e) => e.id), skipped, signalDays };
-  const reviewAfter = new Date(clock.now() + AUTO_RENEW_DAYS * 86400e3).toISOString().slice(0, 10);
+  const reviewAfter = addDays(AUTO_RENEW_DAYS);
   const renewed: string[] = [];
   for (const row of target) {
     try {
