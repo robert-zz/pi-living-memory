@@ -77,6 +77,7 @@ export interface Config {
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const promoteThreshold = Number(env.LIVING_MEMORY_PROMOTE_THRESHOLD ?? 0.8);
   const autoFactScore = env.LIVING_MEMORY_AUTO_FACT_SCORE;
+  const autoExpireDaysRaw = Number(env.LIVING_MEMORY_AUTO_EXPIRE_DAYS ?? 30);
   return {
     autoFactConf: Number(env.LIVING_MEMORY_AUTO_FACT ?? 0.85),
     activityMaxBytes: Number(env.LIVING_MEMORY_ACTIVITY_MAX ?? 1_000_000),
@@ -89,7 +90,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     recoveryRetainDays: Number(env.LIVING_MEMORY_RECOVERY_DAYS ?? 180),
     autoTriage: env.LIVING_MEMORY_AUTO_TRIAGE,
     autoExpire: env.LIVING_MEMORY_AUTO_EXPIRE,
-    autoExpireDays: Number(env.LIVING_MEMORY_AUTO_EXPIRE_DAYS ?? 30),
+    // 空串/0/负数/NaN 一律回落到默认 30 天：宽限期为 0 会让「今天到期」的条目立刻被自动清掉
+    autoExpireDays: Number.isFinite(autoExpireDaysRaw) && autoExpireDaysRaw >= 1 ? Math.floor(autoExpireDaysRaw) : 30,
     autoFactEvidenceOff: env.LIVING_MEMORY_AUTO_FACT_EVIDENCE === "0",
     autoFactMinDays: Number(env.LIVING_MEMORY_AUTO_FACT_DAYS ?? 3),
     autoFactMinScore: autoFactScore === undefined ? null : Number(autoFactScore),

@@ -182,7 +182,8 @@ export function autoExpireDue(limit = 10, dry = true): { expired: string[]; grac
   const c = refreshConfig();
   // 三态开关的口径同 autoTriage：只有显式 "0" 整体关闭，其它值都按默认开
   if (c.autoExpire === "0" || isPaused()) return { expired: [], grace: 0, skipped: 0 };
-  const graceDays = Number.isFinite(c.autoExpireDays) ? c.autoExpireDays : AUTO_EXPIRE_GRACE_DAYS;
+  // 宽限期下限 1 天：0 天等于「今天到期就清」，任何来源的 0 都必须回落到默认值
+  const graceDays = Number.isFinite(c.autoExpireDays) && c.autoExpireDays >= 1 ? Math.floor(c.autoExpireDays) : AUTO_EXPIRE_GRACE_DAYS;
   const now = today();
   const cutoff = addDaysTo(now, -graceDays);
   let grace = 0;

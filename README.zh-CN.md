@@ -144,7 +144,7 @@ pi install /path/to/pi-living-memory
 | `LIVING_MEMORY_EXTRACT_GATE` | 开 | `0` 时抽取硬闸（引文溯源 + 结构性垃圾）只记录不拦（影子模式） |
 | `LIVING_MEMORY_AUTO_TRIAGE` | 开 | `0` 关掉会话启动自动清理（A 档） |
 | `LIVING_MEMORY_AUTO_EXPIRE` | 开 | `0` 关掉到期条目的自动过期 |
-| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | 到期满多少天且无召回信号才自动过期 |
+| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | 到期满多少天且无召回信号才自动过期；空值 / 非数字 / `0` / 负数一律按 30 天处理（不出现「0 天宽限」） |
 | `LIVING_MEMORY_NO_AUTO_REVIEW` | 关 | 关掉复核期自动标 pending |
 | `LIVING_MEMORY_RECOVERY_DAYS` | 180 | recovery 快照保留天数 |
 | `LIVING_MEMORY_SUMMARY_KEEP` | 60 | 自动归档保留的小节数 |

@@ -188,7 +188,7 @@ The red lines never move: no automatic `confirm`, no automatic handling of `rela
 | `LIVING_MEMORY_EXTRACT_GATE` | on | `0` records gate hits without blocking (shadow mode) |
 | `LIVING_MEMORY_AUTO_TRIAGE` | on | `0` disables session-start auto cleanup (tier A) |
 | `LIVING_MEMORY_AUTO_EXPIRE` | on | `0` disables automatic expiry of entries past their grace period |
-| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | days past `review_after` before an unused entry is expired automatically |
+| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | days past `review_after` before an unused entry is expired automatically; an empty, non-numeric, `0` or negative value is treated as 30, never as a 0-day grace period |
 | `LIVING_MEMORY_NO_AUTO_REVIEW` | off | disables auto-marking entries pending at their review date |
 | `LIVING_MEMORY_RECOVERY_DAYS` | 180 | days `recovery/` snapshots are kept |
 | `LIVING_MEMORY_SUMMARY_KEEP` | 60 | active sections kept in summary.md |

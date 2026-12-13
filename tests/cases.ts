@@ -102,6 +102,7 @@ export const CASES: Meta[] = [
   { id: "supersede-review-not-due", title: "纠正：supersede 新条目不继承已到期的复核日 / 硬期限", seed: "basic" },
   { id: "renew-clears-expired-expiry", title: "续期：renew 清掉已过期的 expires_at / 未来硬期限保留", seed: "basic" },
   { id: "auto-expire-due", title: "过期：到期满 30 天且近 90 天未召回自动过期（可逆）", seed: "basic" },
+  { id: "auto-expire-days-guard", title: "过期：AUTO_EXPIRE_DAYS 空串/0/非数字回落 30 天，不误清当天到期", seed: "basic" },
   { id: "autopilot-daily-gate", title: "时机：autopilot 每个本地日只跑一次（日闸戳）", seed: "basic" },
   { id: "auto-triage-default-on", title: "清理：AUTO_TRIAGE 默认开启，=0 才关", seed: "basic" },
   { id: "summary-add-cwd-fallback", title: "实况：summary_add 缺 project 时按 cwd 目录名建节", seed: "basic" },
@@ -2198,6 +2199,39 @@ async function body(id: string, home: string) {
       ok("最新 2 条留到下次", exists(home, `entries/${gIds[10]}.md`) && exists(home, `entries/${gIds[11]}.md`), `${gIds[10]} / ${gIds[11]}`);
       const rest = autoExpireDue(10, false);
       ok("下次调用把剩下的 2 条清掉", JSON.stringify(rest.expired) === JSON.stringify(gIds.slice(10)), JSON.stringify(rest.expired));
+      setClock((await import("./under-test/src/config.ts")).systemClock);
+      return;
+    }
+    case "auto-expire-days-guard": {
+      const todayStr = "2026-01-31";
+      const A = "20260105-000001-ga01"; // 今天到期 → 任何宽限期下都不该被自动清
+      const B = "20260105-000002-gb02"; // 29 天前到期 → 宽限期 7 天时该被清
+      writeEntry(home, { id: A, kind: "constraint", subject: "当天到期甲", review_after: todayStr, body: "当天到期甲的正文。" });
+      writeEntry(home, { id: B, kind: "outcome", subject: "廿九天前乙", review_after: "2026-01-02", body: "廿九天前乙的正文。" });
+      await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      setClock({ now: () => Date.parse(`${todayStr}T00:00:00Z`), today: () => todayStr });
+      const { autoExpireDue } = await import("./under-test/src/lifecycle.ts");
+      /** 临时设 env 跑一次 dry 预览；无论成败都还原，避免污染同进程后续断言 */
+      const dryWithDays = (raw: string) => {
+        const prev = process.env.LIVING_MEMORY_AUTO_EXPIRE_DAYS;
+        try {
+          process.env.LIVING_MEMORY_AUTO_EXPIRE_DAYS = raw;
+          return autoExpireDue(10, true);
+        } finally {
+          if (prev === undefined) delete process.env.LIVING_MEMORY_AUTO_EXPIRE_DAYS;
+          else process.env.LIVING_MEMORY_AUTO_EXPIRE_DAYS = prev;
+        }
+      };
+      const empty = dryWithDays("");
+      ok("空串 → 按 30 天宽限，当天到期不自动清", !empty.expired.includes(A) && empty.grace >= 1, JSON.stringify(empty));
+      const zero = dryWithDays("0");
+      ok("0 → 不退化 0 天宽限，当天到期不自动清", !zero.expired.includes(A) && zero.grace >= 1, JSON.stringify(zero));
+      const nan = dryWithDays("abc");
+      ok("非数字 → 回落默认 30 天，当天到期不自动清", !nan.expired.includes(A) && nan.grace >= 1, JSON.stringify(nan));
+      const seven = dryWithDays("7");
+      ok("=7 正向对照：29 天前的被清、当天到期的不清", seven.expired.includes(B) && !seven.expired.includes(A) && seven.grace >= 1, JSON.stringify(seven));
+      ok("全程 dry：A / B 都没被移走", exists(home, `entries/${A}.md`) && exists(home, `entries/${B}.md`) && !exists(home, `expired/${A}.md`) && !exists(home, `expired/${B}.md`));
       setClock((await import("./under-test/src/config.ts")).systemClock);
       return;
     }

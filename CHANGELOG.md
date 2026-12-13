@@ -11,6 +11,10 @@
 - **`LIVING_MEMORY_AUTO_TRIAGE` 默认开启**：env 与 settings 都没表态时按 on（此前是 off），`LIVING_MEMORY_AUTO_TRIAGE=0` 仍可关；settings 里的 boolean 仍优先于默认值。
 - **自动治理改为每个本地日一次**：`session_start` 的写动作（A 档清理 / 自动按事实 / 自动过期 / 自动续期）整体被 `autopilot-day` 戳闸住，戳内容等于当天则跳过，跑完整段才落戳（中途抛异常则下个会话重试）；只读提示仍每次开屏显示。新增 `LIVING_MEMORY_AUTO_EXPIRE`（`0` 关掉自动过期）与 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）。
 
+### Fixed
+
+- **`LIVING_MEMORY_AUTO_EXPIRE_DAYS` 为空串或 `0` 时不再退化成「0 天宽限」而误清当天到期的条目**：`extensions/src/config.ts` 的 `loadConfig` 对空串 / `0` / 负数 / 非数字一律回落到默认 30 天（`Number("")` 是 `0`，旧的 `??` 挡不住空串），`extensions/src/lifecycle.ts` 的 `autoExpireDue` 再兜一层下限 1 天，任何来源的 `autoExpireDays < 1` 都按 `AUTO_EXPIRE_GRACE_DAYS` 处理——此前 `export LIVING_MEMORY_AUTO_EXPIRE_DAYS=` 会让 `cutoff` 等于今天，每轮 `session_start` 清 10 条当天到期的条目。
+
 ## [0.3.3] - 2026-12-10
 
 到期治理收官：到期条目按召回使用自动续期，`due=true` 直接给建议动作；日期串与 id 统一为本地日，纠正文案不再一出生就到期。
