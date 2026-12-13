@@ -31,7 +31,7 @@ export const CASES: Meta[] = [
   { id: "routing", title: "审计：长条目建议迁 summary", seed: "routing" },
   { id: "index-selfheal", title: "索引：删掉三个派生索引后自愈", seed: "basic" },
   { id: "archive-guard", title: "归档：qmd 缺失时降级为可读提示", seed: "basic" },
-  { id: "hints", title: "提示：过期可归档提醒 + START_HINTS=0 静默", seed: "basic" },
+  { id: "hints", title: "提示：START_HINTS=1 过期可归档提醒；默认与 =0 静默", seed: "basic" },
   { id: "legacy-twin", title: "兼容：大写孪生文件会提示人工合并", seed: "basic" },
   { id: "profile", title: "画像：STATS 块刷新 + 幂等不写盘", seed: "basic" },
   { id: "backup", title: "备份：memory/ 打包 + keep 轮转 + 失败文案", seed: "basic" },
@@ -554,18 +554,25 @@ async function body(id: string, home: string) {
       return;
     }
     case "hints": {
-      const L = await load(home, AUTO_OFF);
+      // 开屏提示默认关闭：断言提示存在的分支必须显式 START_HINTS=1
+      const L = await load(home, { LIVING_MEMORY_START_HINTS: "1", ...AUTO_OFF });
       // 已过期的条目要先真的落到 expired/ 才算“可归档候选”
       await L.call("living_memory_update", { action: "expire", id: "20260101-000002-c3d4" });
       const ctx = mkCtx("/work/acme");
       await L.handlers.session_start({ reason: "startup" }, ctx);
       const notes = ctx.notes.join(" | ");
-      ok("提示过期可归档", /过期 \d+ 条可归档/.test(notes), notes.slice(0, 80));
-      ok("提示已完成待办可归档", /已完成 \d+ 项可归档/.test(notes));
+      ok("START_HINTS=1 提示过期可归档", /过期 \d+ 条可归档/.test(notes), notes.slice(0, 80));
+      ok("START_HINTS=1 提示已完成待办可归档", /已完成 \d+ 项可归档/.test(notes), notes.slice(0, 80));
       const ctx2 = mkCtx("/work/acme");
       const L2 = await load(home, { LIVING_MEMORY_START_HINTS: "0", ...AUTO_OFF });
       await L2.handlers.session_start({ reason: "startup" }, ctx2);
       ok("START_HINTS=0 静默", ctx2.notes.length === 0, ctx2.notes.join("|"));
+      const ctx3 = mkCtx("/work/acme");
+      const L3 = await load(home, { LIVING_MEMORY_START_HINTS: null, ...AUTO_OFF });
+      await L3.handlers.session_start({ reason: "startup" }, ctx3);
+      const notesDef = ctx3.notes.join(" | ");
+      ok("默认（不设 START_HINTS）静默", ctx3.notes.length === 0, notesDef.slice(0, 120));
+      ok("默认不提示上次备份/可归档", !notesDef.includes("上次备份") && !notesDef.includes("可归档"), notesDef.slice(0, 120));
       return;
     }
     case "legacy-twin": {
@@ -574,7 +581,7 @@ async function body(id: string, home: string) {
       fs.rmSync(path.join(mem(home), "todo.md"), { force: true });
       fs.writeFileSync(path.join(mem(home), "SUMMARY.md"), "# summary\n\n### [09] 大写遗留\n正文\n");
       fs.writeFileSync(path.join(mem(home), "TODO.md"), "# TODO\n\n- [ ] 遗留项\n");
-      const L = await load(home, AUTO_OFF);
+      const L = await load(home, { LIVING_MEMORY_START_HINTS: "1", ...AUTO_OFF });
       ok("只剩大写时改名为小写", !exists(home, "SUMMARY.md") && exists(home, "summary.md") && !exists(home, "TODO.md") && exists(home, "todo.md"));
       ok("改名后内容还在", read(home, "summary.md").includes("大写遗留") && read(home, "todo.md").includes("遗留项"));
       // ② 大小写并存：模拟出“陈旧实例写回来的”孪生文件，session_start 按需探测并提示人工合并
@@ -1257,7 +1264,7 @@ async function body(id: string, home: string) {
       return;
     }
     case "extract-fail": {
-      const L = await load(home, AUTO_OFF);
+      const L = await load(home, { LIVING_MEMORY_START_HINTS: "1", ...AUTO_OFF });
       const empty = out(await L.call("living_memory", { source: "extract" }));
       ok("无失败时给结论", /没有失败记录/.test(empty), empty.split("\n")[0]);
       const hoursAgo = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
@@ -1315,7 +1322,7 @@ async function body(id: string, home: string) {
       return;
     }
     case "backup-reminder": {
-      const L = await load(home, AUTO_OFF);
+      const L = await load(home, { LIVING_MEMORY_START_HINTS: "1", ...AUTO_OFF });
       const backupDir = path.join(home, ".pi", "agent", "memory-backups");
       const day = 86_400_000;
       const stamp = (daysAgo: number) => new Date(Date.now() - daysAgo * day);
