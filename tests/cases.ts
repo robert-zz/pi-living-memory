@@ -101,6 +101,9 @@ export const CASES: Meta[] = [
   { id: "extract-outcome-30d", title: "抽取产出：近 30 天抽取/确认/过期/被改写按磁盘统计", seed: "basic" },
   { id: "supersede-review-not-due", title: "纠正：supersede 新条目不继承已到期的复核日 / 硬期限", seed: "basic" },
   { id: "renew-clears-expired-expiry", title: "续期：renew 清掉已过期的 expires_at / 未来硬期限保留", seed: "basic" },
+  { id: "auto-expire-due", title: "过期：到期满 30 天且近 90 天未召回自动过期（可逆）", seed: "basic" },
+  { id: "autopilot-daily-gate", title: "时机：autopilot 每个本地日只跑一次（日闸戳）", seed: "basic" },
+  { id: "auto-triage-default-on", title: "清理：AUTO_TRIAGE 默认开启，=0 才关", seed: "basic" },
   { id: "summary-add-cwd-fallback", title: "实况：summary_add 缺 project 时按 cwd 目录名建节", seed: "basic" },
   { id: "time-local-date", title: "时间：条目 id 与 YYYY-MM-DD 一律走本地日", seed: "basic" },
 ];
@@ -2121,6 +2124,127 @@ async function body(id: string, home: string) {
         Math.random = origRandom;
       }
       ok("newId 随机后缀补足 4 位", /^\d{8}-\d{6}-[0-9a-f]{4}$/.test(fixedId), `${fixedId || "（无 id）"} / Math.random()=0.5`);
+      return;
+    }
+    case "auto-expire-due": {
+      const todayStr = "2026-01-31";
+      const A = "20260105-000001-xa01"; // 到期 31 天 → 唯一候选
+      const B = "20260105-000002-xb02"; // 到期 29 天 → 还在宽限期
+      const C = "20260105-000003-xc03"; // relation → 永不自动
+      const D = "20260105-000004-xd04"; // needs-confirm → 永不自动
+      const E = "20260105-000005-xe05"; // 有硬期限 → 人决定
+      const F = "20260105-000006-xf06"; // 到期满 30 天但近 90 天被召回 → 保留
+      // 种子的 测试约束乙 自带已过期的硬期限：改成未到期，让 grace / skipped 只数本用例的条目
+      writeEntry(home, { id: "20260101-000002-c3d4", kind: "constraint", subject: "测试约束乙", scope: "global,project:acme", body: "测试约束乙正文：到期档验证。", review_after: "2027-12-31" });
+      writeEntry(home, { id: A, kind: "constraint", subject: "到期满月约束甲", review_after: "2025-12-31", body: "到期满月约束甲的正文。" });
+      writeEntry(home, { id: B, kind: "outcome", subject: "刚到期乙", review_after: "2026-01-02", body: "刚到期乙的正文。" });
+      writeEntry(home, { id: C, kind: "relation", subject: "关系信息丙", review_after: "2025-11-01", body: "关系信息丙的正文。" });
+      // writeEntry 写不出 action_impact，D 用原始 frontmatter
+      rawEntry(
+        home,
+        `${D}.md`,
+        fmText(
+          {
+            id: D,
+            kind: "decision",
+            status: "explicit",
+            subject: "需确认决定丁",
+            scope: "global",
+            basis: "explicit",
+            source: "fixture",
+            obtained_at: "2026-01-05T00:00:00.000Z",
+            confirmed_at: "2026-01-05T00:00:00.000Z",
+            expires_at: "",
+            review_after: "2025-11-01",
+            action_impact: "needs-confirm",
+          },
+          "需确认决定丁的正文。",
+        ),
+      );
+      writeEntry(home, { id: E, kind: "constraint", subject: "硬期限戊", review_after: "2025-12-31", expires_at: "2025-12-31", body: "硬期限戊的正文。" });
+      writeEntry(home, { id: F, kind: "outcome", subject: "被召回己", review_after: "2025-12-31", body: "被召回己的正文。" });
+      fs.writeFileSync(path.join(mem(home), "usage.log"), `[2026-01-20T00:00:00.000Z] recall ${F}\n`);
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      setClock({ now: () => Date.parse(`${todayStr}T00:00:00Z`), today: () => todayStr });
+      const { autoExpireDue } = await import("./under-test/src/lifecycle.ts");
+      const statusOf = (dir: string, id: string) => (read(home, `${dir}/${id}.md`).match(/^status: (.*)$/m)?.[1] ?? "").trim();
+
+      // H：dry 只预览，一条都不动
+      const actBefore = read(home, "activity.log");
+      const dry = autoExpireDue(10, true);
+      ok("dry 预览只列满 30 天的那条", JSON.stringify(dry.expired) === JSON.stringify([A]), JSON.stringify(dry.expired));
+      ok("dry 不动文件", exists(home, `entries/${A}.md`) && !exists(home, `expired/${A}.md`) && read(home, "activity.log") === actBefore, `entries=${exists(home, `entries/${A}.md`)} expired/${A}=${exists(home, `expired/${A}.md`)}`);
+      ok("dry 不写 activity.log", read(home, "activity.log") === actBefore, read(home, "activity.log").split("\n").length + " 行");
+
+      // 真跑
+      const ran = autoExpireDue(10, false);
+      ok("真跑过期 1 条", JSON.stringify(ran.expired) === JSON.stringify([A]), JSON.stringify(ran.expired));
+      ok("grace = 已到期未满 30 天的条数", ran.grace === 1, String(ran.grace));
+      ok("skipped = relation / needs-confirm / 硬期限 / 有召回 各 1 条", ran.skipped === 4, String(ran.skipped));
+      ok("过期条目移入 expired/", !exists(home, `entries/${A}.md`) && exists(home, `expired/${A}.md`), `entries=${exists(home, `entries/${A}.md`)} expired=${exists(home, `expired/${A}.md`)}`);
+      ok("expired/ 里 status=expired（可 restore 还原）", statusOf("expired", A) === "expired", statusOf("expired", A));
+      const act = read(home, "activity.log");
+      ok("activity.log 记 expire 行（带 auto-expire 原因）", act.includes(`expire ${A} moved=expired/ note=auto-expire due=30d`), act.split("\n").find((l) => l.includes(A)) ?? "");
+      ok("activity.log 记汇总行", /auto-expire n=1 grace=30/.test(act), act.match(/auto-expire[^\n]*/)?.[0] ?? "");
+      ok("B（宽限期）/ C（relation）/ D（needs-confirm）/ E（硬期限）/ F（有召回）都没动", [B, C, D, E, F].every((id) => exists(home, `entries/${id}.md`) && !exists(home, `expired/${id}.md`)), [B, C, D, E, F].filter((id) => !exists(home, `entries/${id}.md`)).join(","));
+
+      // G：limit 10，超出部分留到下次；最老的先清
+      const gIds = Array.from({ length: 12 }, (_, i) => `20260105-0010${String(i + 1).padStart(2, "0")}-g${String(i + 1).padStart(3, "0")}`);
+      gIds.forEach((id, i) => writeEntry(home, { id, kind: "outcome", subject: `积压条目${i + 1}`, review_after: `2025-12-${String(i + 1).padStart(2, "0")}`, body: `积压条目${i + 1}的正文。` }));
+      const batch = autoExpireDue(10, false);
+      ok("limit 默认 10：12 条符合条件只过期 10 条", batch.expired.length === 10, `${batch.expired.length} 条`);
+      ok("过期的是最老的 10 条", JSON.stringify(batch.expired) === JSON.stringify(gIds.slice(0, 10)), batch.expired.join(","));
+      ok("最新 2 条留到下次", exists(home, `entries/${gIds[10]}.md`) && exists(home, `entries/${gIds[11]}.md`), `${gIds[10]} / ${gIds[11]}`);
+      const rest = autoExpireDue(10, false);
+      ok("下次调用把剩下的 2 条清掉", JSON.stringify(rest.expired) === JSON.stringify(gIds.slice(10)), JSON.stringify(rest.expired));
+      setClock((await import("./under-test/src/config.ts")).systemClock);
+      return;
+    }
+    case "autopilot-daily-gate": {
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const { AUTOPILOT_STAMP, autopilotRanToday, markAutopilotToday } = await import("./under-test/src/paths.ts");
+      let day = "2026-01-31";
+      const freeze = (d: string) => {
+        day = d;
+        setClock({ now: () => Date.parse(`${d}T00:00:00Z`), today: () => day });
+      };
+      freeze("2026-01-31");
+      ok("首次：没有戳 → 没跑过", autopilotRanToday() === false);
+      markAutopilotToday();
+      ok("mark 后当天为 true", autopilotRanToday() === true);
+      ok("戳内容就是本地日", fs.readFileSync(AUTOPILOT_STAMP, "utf8").trim() === "2026-01-31", fs.readFileSync(AUTOPILOT_STAMP, "utf8"));
+      freeze("2026-02-01");
+      ok("换一天 → 又变 false（日闸不是一次性）", autopilotRanToday() === false, `戳=${fs.readFileSync(AUTOPILOT_STAMP, "utf8").trim()}`);
+      fs.writeFileSync(AUTOPILOT_STAMP, "2026-01-31");
+      ok("戳是昨天 → false", autopilotRanToday() === false);
+      fs.writeFileSync(AUTOPILOT_STAMP, "乱码-not-a-date-???");
+      ok("戳内容损坏（乱码）→ 视为 false 而不是抛", autopilotRanToday() === false, fs.readFileSync(AUTOPILOT_STAMP, "utf8"));
+      markAutopilotToday();
+      ok("损坏的戳会被下一次 mark 覆盖", autopilotRanToday() === true, fs.readFileSync(AUTOPILOT_STAMP, "utf8"));
+      // session_start 真的会写戳（自动治理的日闸接在开屏时序里）
+      fs.rmSync(AUTOPILOT_STAMP, { force: true });
+      await L.handlers.session_start({ reason: "startup" }, mkCtx("/work/acme"));
+      ok("session_start 跑完写入日戳", autopilotRanToday() === true, fs.readFileSync(AUTOPILOT_STAMP, "utf8"));
+      setClock((await import("./under-test/src/config.ts")).systemClock);
+      return;
+    }
+    case "auto-triage-default-on": {
+      const X = "20260105-000001-tg01"; // A2 自指推断：默认配置下应被机械清理
+      const Y = "20260105-000002-tg02"; // 同形态的第二条，用来验证 =0 时真的不动
+      writeEntry(home, { id: X, kind: "outcome", status: "inference", subject: "记忆系统的自指条目", body: "记忆系统自指条目的正文。" });
+      // 无 env、无 settings（测试里 pi.getSettings 不存在）：走默认值
+      await load(home, { LIVING_MEMORY_AUTO_TRIAGE: null });
+      const { autoTriage } = await import("./under-test/src/triage.ts");
+      const cleaned = autoTriage("session_start");
+      ok("默认 on：自指推断被 A2 机械清理", cleaned.some((x) => x.includes(X)), JSON.stringify(cleaned));
+      ok("清理结果落 expired/", !exists(home, `entries/${X}.md`) && exists(home, `expired/${X}.md`), `entries=${exists(home, `entries/${X}.md`)} expired=${exists(home, `expired/${X}.md`)}`);
+      // 显式 0 → 关掉（三态开关的关闭档）：同形态的新条目不许再被清
+      writeEntry(home, { id: Y, kind: "outcome", status: "inference", subject: "记忆面板的过程条目", body: "记忆面板过程条目的正文。" });
+      await load(home, { LIVING_MEMORY_AUTO_TRIAGE: "0" });
+      const cleaned2 = autoTriage("session_start");
+      ok("LIVING_MEMORY_AUTO_TRIAGE=0 → 不过期", cleaned2.length === 0 && exists(home, `entries/${Y}.md`), JSON.stringify(cleaned2));
       return;
     }
     default:

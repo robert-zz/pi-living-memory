@@ -35,6 +35,8 @@ export const PROFILE_FILE = path.join(STORE, "profile.md");
 export const PROFILE_STYLE_STAMP = path.join(STORE, "profile-style.last");
 /** 画像摘要注入开关文件：env/settings 都没表态时看它（存在即注入） */
 export const PROFILE_BRIEF_FLAG = path.join(STORE, "profile-brief.on");
+/** 自动治理（autopilot）日闸戳：内容 = 上次跑自动治理的本地日，每个本地日只跑一次 */
+export const AUTOPILOT_STAMP = path.join(STORE, "autopilot-day");
 /** 派生索引（index.json / todo-index.json / summary-index.json）的格式版本：字段或语义变化时递增；stamp 相同不代表格式相同，旧索引一律重建 */
 export const IDX_VERSION = 5;
 
@@ -50,6 +52,25 @@ export function newId(): string {
 
 export function isPaused() {
   return fs.existsSync(PAUSE_FLAG);
+}
+
+/** 自动治理今天是否已经跑过：文件不存在 / 读失败 / 内容被改成别的日期（含乱码）都算「没跑过」 */
+export function autopilotRanToday(): boolean {
+  try {
+    return fs.readFileSync(AUTOPILOT_STAMP, "utf8").trim() === clock.today();
+  } catch {
+    return false;
+  }
+}
+
+/** 落日闸戳：任何异常静默（写不进去最坏是同一本地日多跑一次，自动治理本身幂等） */
+export function markAutopilotToday(): void {
+  try {
+    fs.mkdirSync(STORE, { recursive: true });
+    writeAtomic(AUTOPILOT_STAMP, clock.today());
+  } catch {
+    /* 只读盘或权限问题：留给下个会话 */
+  }
 }
 
 /** 原子写：先写临时文件再 rename，避免两个 pi 进程同时写导致半截文件 */

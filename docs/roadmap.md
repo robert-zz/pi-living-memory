@@ -54,7 +54,8 @@ flowchart LR
 - **近 30 天抽取产出统计（已完成）**：`source=extract` 从 `entries/` + `expired/` 磁盘现算「抽取 N 条 · 已确认 M 条（含 auto-fact） · 已过期 K 条 · 被改写 J 条」，用于判断抽取提示词是否退化；删除的条目不计，不读会轮转的 `activity.log`。
 - `miss.log` 增加按“精确词缺失 / 换措辞 / 时间歧义 / 实体关联”的人工归类流程，作为 v0.4 的触发证据。
 - **brief 页脚注入字符与召回条数（已完成）**：页脚追加「注入 N 字符 · 召回 N 条」，注入字符按简报表本体计算（不含这两项统计自身），召回条数只计真正通过预算进入简报的命中。
-- **到期条目按召回使用自动续期（已完成）**：召回命中真进了简报时追加一行 `usage.log`（`recall <id> …`，当天同一 id 只记一次，不写条目、不动索引、不碰条目的 `evidence`）；`session_start` 对「已到期 + 近 90 天至少 2 个不同日期被召回使用」的活动条目续期 30 天并记 `auto-renew n=N days=30 signal=D`。自动化边界：**只自动续期，不自动 `expire`、不自动 `confirm`**，`relation` / `needs-confirm` 的语义判断永远留给人；`usage.log` 覆盖不足 7 天时整体不动作，避免在冷启动的空数据上乱判。
+- **到期条目按召回使用自动续期（已完成）**：召回命中真进了简报时追加一行 `usage.log`（`recall <id> …`，当天同一 id 只记一次，不写条目、不动索引、不碰条目的 `evidence`）；`session_start` 对「已到期 + 近 90 天至少 2 个不同日期被召回使用」的活动条目续期 30 天并记 `auto-renew n=N days=30 signal=D`。自动化边界：**只自动续期，不自动 `expire`、不自动 `confirm`**，`relation` / `needs-confirm` 的语义判断永远留给人；`usage.log` 覆盖不足 7 天时整体不动作，避免在冷启动的空数据上乱判。（该边界由下一条的「到期条目自动过期」收窄放开：只有满 30 天且近 90 天零召回的条目才会被自动 expire，仍不碰 `relation` / `needs-confirm`，仍可 `restore`。）
+- **到期条目自动过期（已完成）**：`session_start` 对「活动 + `review_after` 到期满 30 天 + 无 `expires_at` 硬期限 + 非 `relation` / `needs-confirm` + 近 90 天零召回使用」的条目自动 `expire`（单轮上限 10 条，最老先清），移进 `expired/` 并记 `expire … note=auto-expire due=30d` 与 `auto-expire n=N grace=30`，`restore` 可还原；开屏 widget 上「N 条到期待复核」终于有了自动出口。同一版把自动治理收成**每个本地日一次**（`autopilot-day` 戳），并把 `LIVING_MEMORY_AUTO_TRIAGE` 默认改为开。
 - **到期条目给建议动作与理由（已完成）**：`living_memory due=true` 在每条到期项后追加一行「建议 renew / 建议 expire / 需人工确认 + 理由」，汇总行给分档计数；判定顺序是「信号门槛 → 关系/需确认类 → 近 90 天召回 ≥2 天 → 有引文溯源 → 同 kind+subject 冲突 → 其余」。`usage.log` 与批量读盘各一次（`usedTimesBatch`），空结果时提示「另有 N 条 7 日内到期」。自动化边界：**建议只是建议**，`expire` / `confirm` / `supersede` 仍需人执行；信号不足 7 天只给「需人工确认」，`relation` 与 `needs-confirm` 永不自动排。
 - 按轮成本曲线：把固定简报与召回补充分开记录注入字符数、估算 token 和条数，形成可复盘成本曲线；观测数据写独立日志，不转成记忆条目，也不因记账增加简报体积。
 

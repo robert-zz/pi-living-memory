@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **到期满 30 天且近 90 天未被召回的条目自动过期**：`session_start` 对「活动 + `review_after` 到期满 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）天 + 无 `expires_at` 硬期限 + 非 `relation` / `action_impact=needs-confirm` + 近 90 天零召回使用」的条目自动 `expire`（`extensions/src/lifecycle.ts` 的 `autoExpireDue`，单轮上限 10 条，最老先清，其余留到下次）。走既有 `opExpire`：写 `status=expired` 后搬进 `expired/`，记 `expire … note=auto-expire due=30d` 与 `auto-expire n=N grace=30`，**可逆**（`restore` 可还原），不做物理删除。开屏 widget 上「N 条到期待复核」因此有了自动出口。
+
+### Changed
+
+- **`LIVING_MEMORY_AUTO_TRIAGE` 默认开启**：env 与 settings 都没表态时按 on（此前是 off），`LIVING_MEMORY_AUTO_TRIAGE=0` 仍可关；settings 里的 boolean 仍优先于默认值。
+- **自动治理改为每个本地日一次**：`session_start` 的写动作（A 档清理 / 自动按事实 / 自动过期 / 自动续期）整体被 `autopilot-day` 戳闸住，戳内容等于当天则跳过，跑完整段才落戳（中途抛异常则下个会话重试）；只读提示仍每次开屏显示。新增 `LIVING_MEMORY_AUTO_EXPIRE`（`0` 关掉自动过期）与 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）。
+
 ## [0.3.3] - 2026-12-10
 
 到期治理收官：到期条目按召回使用自动续期，`due=true` 直接给建议动作；日期串与 id 统一为本地日，纠正文案不再一出生就到期。

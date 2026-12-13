@@ -142,10 +142,13 @@ sequenceDiagram
   participant P as profile.md
   participant UI as ctx.ui
 
+  Note over S: 日闸：autopilot-day 戳 == 今天 则整段跳过<br/>戳在这段末尾才写（中途抛异常 → 下个会话重试）
   S->>T: 只取 status=inference 的活动条目（上限 5 条）
   Note over T: A1 已被更新的版本取代 / A2 自指或过程性 → expire
   T-->>UI: notify「自动清理 N 条」（有动作才提示）
   S->>RC: rotateRecovery(180 天)，仅在有到期快照时动手
+  S->>S: autoExpireDue(10)（到期满 30 天 + 无硬期限 + 非 relation/needs-confirm + 近 90 天零召回）
+  S-->>UI: notify「自动过期 N 条（可 restore 还原）」（有动作才提示）
   S->>S: autoRenewAlive(20)（usage.log 信号 ≥7 天才动作）
   S-->>UI: notify「自动续期 N 条」（有动作才提示）
   S->>Idx: purgeCandidates(30) · todoIndex().done · dueRows() · summaryIndex().length
@@ -157,7 +160,19 @@ sequenceDiagram
   S->>UI: refreshWidget（常驻面板：活动/待确认/待办）
 ```
 
-设计原则：**启动只提示、不改数据**（唯一例外是 A 档清理、recovery 轮转与「到期条目里有存活证据」的自动续期——只延长复核期，不 expire、不 confirm，而且都记审计）。搬文件必须是显式命令。
+### 自动治理（autopilot）：每个本地日一次，三档动作
+
+`session_start` 里除提示外的写动作整体被 `autopilot-day` 戳闸住：戳文件内容等于 `clock.today()` 就跳过，跑完整段才落戳（中途抛异常则不落，下个会话重试）。三档动作按顺序：
+
+1. **过期**（`autoExpireDue(10, false)`）：候选必须**全部满足**——活动条目、`review_after` 到期满 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）天、`expires_at` 为空、非 `relation` 且 `action_impact ≠ needs-confirm`、近 90 天**零**召回使用（`usedTimesBatch` 一次批量读）。单轮上限 10 条，超出留到下次，最老的先清。走 `opExpire`：写 `status=expired` → 搬进 `expired/` → 记 `expire … note=auto-expire due=30d` 与 `auto-expire n=N grace=30`，**不做物理删除**，`restore` 可还原。
+2. **续期**（`autoRenewAlive(20, false)`）：已到期且近 90 天至少 2 个不同日期被召回使用 → 只把 `review_after` 延长 30 天（`auto-renew n=N days=30 signal=D`）。
+3. **机械清理**（`autoTriage("session_start")`，默认开）：只 expire 未治理推断里的自指 / 过程性 / 被更晚条目取代的旧版本。
+
+`grace` 是「已到期但未满宽限期」的活动条目数，只用于通知文案，不写盘。`LIVING_MEMORY_AUTO_EXPIRE=0` 整体关掉第 1 档，`LIVING_MEMORY_AUTO_TRIAGE=0` 关掉第 3 档。
+
+**红线**：不自动 `confirm`；不对 `relation` / `action_impact=needs-confirm` 做任何自动处理；不自动改正文；有硬 `expires_at` 的条目永远由人决定；过期只搬文件、可 `restore` 还原。recovery 轮转与只读提示（`startHints`）不在日闸内，每次开屏照常。
+
+设计原则：**启动只提示、不改数据**（唯一例外是上面三档自动治理与 recovery 轮转，全部记 `activity.log`）。搬文件必须是显式命令。
 
 ## 4. 每轮简报装配：`before_agent_start`
 
@@ -190,8 +205,8 @@ stateDiagram-v2
   explicit --> superseded: supersede
   event --> superseded: supersede
   confirmed --> superseded: supersede
-  explicit --> expired: expire / 到期未续
-  confirmed --> expired: expire / 到期未续
+  explicit --> expired: expire / 到期满 30 天且近 90 天未召回（自动）
+  confirmed --> expired: expire / 到期满 30 天且近 90 天未召回（自动）
   expired --> explicit: restore / renew（复活）
   expired --> [*]: purge_expired（≥30 天，移出热库）
   superseded --> [*]: 保留在链上，只读

@@ -23,6 +23,10 @@ export interface Config {
   recoveryRetainDays: number;
   /** LIVING_MEMORY_AUTO_TRIAGE：原样保留（"0" 强制关 / "1" 强制开 / 其它交给设置） */
   autoTriage: string | undefined;
+  /** LIVING_MEMORY_AUTO_EXPIRE：原样保留（"0" 关掉到期自动过期 / 其它值按默认开） */
+  autoExpire: string | undefined;
+  /** LIVING_MEMORY_AUTO_EXPIRE_DAYS：到期满多少天且无召回信号才自动过期 */
+  autoExpireDays: number;
   /** LIVING_MEMORY_AUTO_FACT_EVIDENCE=0：关证据驱动的自动转事实 */
   autoFactEvidenceOff: boolean;
   /** LIVING_MEMORY_AUTO_FACT_DAYS：证据驱动转正的最少独立天数 */
@@ -84,6 +88,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     noAutoReview: env.LIVING_MEMORY_NO_AUTO_REVIEW === "1",
     recoveryRetainDays: Number(env.LIVING_MEMORY_RECOVERY_DAYS ?? 180),
     autoTriage: env.LIVING_MEMORY_AUTO_TRIAGE,
+    autoExpire: env.LIVING_MEMORY_AUTO_EXPIRE,
+    autoExpireDays: Number(env.LIVING_MEMORY_AUTO_EXPIRE_DAYS ?? 30),
     autoFactEvidenceOff: env.LIVING_MEMORY_AUTO_FACT_EVIDENCE === "0",
     autoFactMinDays: Number(env.LIVING_MEMORY_AUTO_FACT_DAYS ?? 3),
     autoFactMinScore: autoFactScore === undefined ? null : Number(autoFactScore),

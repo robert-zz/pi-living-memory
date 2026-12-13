@@ -27,7 +27,8 @@ plus `activity.log`, `recovery/`, `expired/`, and `archive/` when a qmd snapshot
 
 **Environment** - `LIVING_MEMORY_AUTO_FACT` (0.85: inference becomes fact at or above),
 `LIVING_MEMORY_BRIEF_MAX_CHARS` (2400), `LIVING_MEMORY_EXTRACT`, `LIVING_MEMORY_AUTO_TRIAGE`,
-`LIVING_MEMORY_PROFILE_BRIEF`, `LIVING_MEMORY_AUTO_FACT_EVIDENCE`.
+`LIVING_MEMORY_AUTO_EXPIRE`, `LIVING_MEMORY_AUTO_EXPIRE_DAYS` (30), `LIVING_MEMORY_PROFILE_BRIEF`,
+`LIVING_MEMORY_AUTO_FACT_EVIDENCE`.
 
 **Read this before installing** - the extension writes to `~/.pi/agent/memory/` and by default
 sends the tail of each conversation to *your own* model provider for memory extraction
@@ -166,7 +167,13 @@ No matter how many entries the library holds, the context never blows up.
 
 `session_start` only reports, never touches data: due entries that can be archived, completed todos that can be archived, extraction failures in the last 24h, summary sections above the limit, and a backup at least 7 days old (with its age). `LIVING_MEMORY_START_HINTS=0` turns it off.
 
-**Due entries renew themselves only when they are demonstrably in use**: a recall hit that actually made it into the brief appends one line to `usage.log` (`recall <id> ...`, at most once per id per day, no entry write, no index churn). On startup, a due entry recalled on at least 2 different days in the last 90 days is renewed for 30 days (`auto-renew n=N days=30 signal=D` in `activity.log`, plus a startup notification). Nothing else is automated: no automatic `expire`, no automatic `confirm`; `relation` / `needs-confirm` judgement stays manual. Below 7 days of `usage.log` history the extension renews nothing and only says the signal is still accumulating in the startup hints.
+**Autopilot runs once per local day** (the `autopilot-day` stamp records the last run; a second session started the same day skips the whole block, and the stamp is written last so an exception simply retries next session). It does three mechanical things, in this order:
+
+1. **Expire stale entries** — an entry is auto-expired only when **all** of these hold: it is active, `review_after` passed at least `LIVING_MEMORY_AUTO_EXPIRE_DAYS` (default 30) days ago, it has no `expires_at` hard deadline, it is neither `relation` nor `needs-confirm`, and it has not been recalled at all in the last 90 days. At most 10 per run (the rest waits for the next day); each one moves into `expired/` with `activity.log` lines `expire … note=auto-expire due=30d` and `auto-expire n=N grace=30`. This is reversible: `restore` puts it back.
+2. **Renew entries that are demonstrably in use** — a recall hit that actually made it into the brief appends one line to `usage.log` (`recall <id> ...`, at most once per id per day, no entry write, no index churn). A due entry recalled on at least 2 different days in the last 90 days is renewed for 30 days (`auto-renew n=N days=30 signal=D`). Below 7 days of `usage.log` history the extension renews nothing and only says the signal is still accumulating in the startup hints.
+3. **Tier-A mechanical cleanup** of inferred entries (self-reference / procedural / superseded old versions).
+
+The red lines never move: no automatic `confirm`, no automatic handling of `relation` or `needs-confirm`, no automatic rewrite of entry bodies, and entries with a hard `expires_at` are always decided by a human. Expiry only ever moves files into `expired/` — nothing is physically deleted.
 
 ## Environment variables
 
@@ -180,6 +187,8 @@ No matter how many entries the library holds, the context never blows up.
 | `LIVING_MEMORY_EXTRACT_TIMEOUT_MS` | see source | extraction timeout |
 | `LIVING_MEMORY_EXTRACT_GATE` | on | `0` records gate hits without blocking (shadow mode) |
 | `LIVING_MEMORY_AUTO_TRIAGE` | on | `0` disables session-start auto cleanup (tier A) |
+| `LIVING_MEMORY_AUTO_EXPIRE` | on | `0` disables automatic expiry of entries past their grace period |
+| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | days past `review_after` before an unused entry is expired automatically |
 | `LIVING_MEMORY_NO_AUTO_REVIEW` | off | disables auto-marking entries pending at their review date |
 | `LIVING_MEMORY_RECOVERY_DAYS` | 180 | days `recovery/` snapshots are kept |
 | `LIVING_MEMORY_SUMMARY_KEEP` | 60 | active sections kept in summary.md |

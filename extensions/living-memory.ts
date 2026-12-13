@@ -10,7 +10,7 @@
  * Phase 3: 自动抽取（agent_end 暂存 messages → agent_settled 调 complete 抽候选写入待确认队列；
  *          session_before_compact 用 branchEntries 兜底抽取防压缩丢失；session_shutdown 等待在途抽取。
  *          LIVING_MEMORY_EXTRACT=0 关；LIVING_MEMORY_EXTRACT_MODEL="provider/model-id" 换便宜模型）
- * Phase 4: A 档机械清理（LIVING_MEMORY_AUTO_TRIAGE=1 开启，默认 off）——只自动 expire 未治理推断里的
+ * Phase 4: A 档机械清理（LIVING_MEMORY_AUTO_TRIAGE 开关，默认 on；设 0 关）——只自动 expire 未治理推断里的
  *          ①被更晚条目显式取代的旧版本 ②记忆系统自指/过程性事项；relation·needs-confirm·confirmed 一律不碰，
  *          每步落 activity.log。B 档（事实转正）仍须用户 confirm，C 档（隐私/低置信/冲突）须逐条人工。
  *
@@ -34,11 +34,13 @@ import {
   PROFILE_FILE,
   SUMMARY_FILE,
   activityArchivePath,
+  autopilotRanToday,
   ensureDirs,
   entryPath,
   healLegacyNames,
   isPaused,
   legacyTwins,
+  markAutopilotToday,
   newId,
   withFileLockSync,
   writeAtomic,
@@ -48,9 +50,11 @@ import { entryStore } from "./src/stores/entry-store";
 import { dueState, parseTodoMeta, todoStore } from "./src/stores/todo-store";
 import { summaryStore } from "./src/stores/summary-store";
 import {
+  AUTO_EXPIRE_GRACE_DAYS,
   AUTO_FACT_CONF,
   addDays,
   appendEvidence,
+  autoExpireDue,
   autoFactEvidence,
   autoFactable,
   autoFactRetro,
@@ -872,19 +876,40 @@ function refreshProfile(dry = true): string {
   pi.on("session_start", async (event: any, ctx: any) => {
     logger.activity(`loaded version=${PLUGIN_VERSION} reason=${event.reason} gate=${cfg.extractGate ? "enforce" : "shadow"}`);
     try {
-      const cleaned = autoTriage("session_start");
-      if (cleaned.length) ctx.ui.notify(`living memory 自动清理（A 档）${cleaned.length} 条：${cleaned.join("；")}`, "info");
-      // 推断自动按事实：先按已存 confidence 追溯补判（A），再按证据累积判（B）
-      const autoFacts = [...autoFactRetro(), ...autoFactEvidence()];
-      if (autoFacts.length)
-        ctx.ui.notify(`living memory 自动按事实处理 ${autoFacts.length} 条：${autoFacts.join("；")}`, "info");
-      // 到期条目按召回使用自动续期：只延长复核期（不 expire / 不 confirm）；信号不足时整体不动作
-      try {
-        const renew = autoRenewAlive(20, false);
-        if (renew.renewed.length)
-          ctx.ui.notify(`living memory 自动续期 ${renew.renewed.length} 条（近 90 天有召回使用）：${renew.renewed.join("；")}`, "info");
-      } catch {
-        /* 续期失败不吞掉后面的开屏提示 */
+      // 自动治理每个本地日只跑一次（autopilot-day 戳）：戳在整段末尾才写，中途抛异常就留到下次会话重试。
+      // 先清最老的（到期满 30 天且近 90 天没被召回），再给有召回信号的续期——两者候选不重叠，先清后续的日志更好读。
+      if (!autopilotRanToday()) {
+        const cleaned = autoTriage("session_start");
+        if (cleaned.length) ctx.ui.notify(`living memory 自动清理（A 档）${cleaned.length} 条：${cleaned.join("；")}`, "info");
+        // 推断自动按事实：先按已存 confidence 追溯补判（A），再按证据累积判（B）
+        const autoFacts = [...autoFactRetro(), ...autoFactEvidence()];
+        if (autoFacts.length)
+          ctx.ui.notify(`living memory 自动按事实处理 ${autoFacts.length} 条：${autoFacts.join("；")}`, "info");
+        // 到期满宽限期且近 90 天没被召回使用的条目自动过期：移进 expired/（restore 可还原），不物理删除
+        let expiredNow: string[] = [];
+        try {
+          const due = autoExpireDue(10, false);
+          expiredNow = due.expired;
+          if (expiredNow.length)
+            ctx.ui.notify(
+              `living memory 自动过期 ${expiredNow.length} 条（到期满 ${AUTO_EXPIRE_GRACE_DAYS} 天且近 90 天未召回，可 restore 还原）：${expiredNow.slice(0, 3).join("、")}${expiredNow.length > 3 ? "…" : ""}`,
+              "info",
+            );
+        } catch {
+          /* 过期失败不吞掉后面的续期 */
+        }
+        // 到期条目按召回使用自动续期：只延长复核期（不 expire / 不 confirm）；信号不足时整体不动作
+        let renewedNow: string[] = [];
+        try {
+          renewedNow = autoRenewAlive(20, false).renewed;
+          if (renewedNow.length)
+            ctx.ui.notify(`living memory 自动续期 ${renewedNow.length} 条（近 90 天有召回使用）：${renewedNow.join("；")}`, "info");
+        } catch {
+          /* 续期失败不吞掉后面的开屏提示 */
+        }
+        markAutopilotToday();
+        // 有过期或续期就让常驻 widget 的数字立刻跟上（其余情况交给末尾那次 refreshWidget）
+        if (expiredNow.length || renewedNow.length) refreshWidget(ctx);
       }
       // recovery/ 保留期轮转：只在有到期文件时才动，静默执行并记审计
       const rotated = rotateRecovery(cfg.recoveryRetainDays, false);

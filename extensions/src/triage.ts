@@ -1,5 +1,5 @@
 /**
- * A 档机械清理（LIVING_MEMORY_AUTO_TRIAGE 开关，默认 off）：只 expire 未治理推断里的自指 / 过程性 / 被更晚条目取代的旧版本。
+ * A 档机械清理（LIVING_MEMORY_AUTO_TRIAGE 开关，默认 on；设 0 强制关）：只 expire 未治理推断里的自指 / 过程性 / 被更晚条目取代的旧版本。
  * 三个判定正则故意写死在代码里：可配置化一旦拼错会静默删记忆，写死 + 测试覆盖更安全。
  * 依赖 config / paths / manifest / entry-store 与 lifecycle 的 opExpire。
  */
@@ -10,7 +10,7 @@ import { isPaused } from "./paths";
 import { entryStore } from "./stores/entry-store";
 import { opExpire } from "./lifecycle";
 
-// ---------- Phase 4：A 档机械清理（LIVING_MEMORY_AUTO_TRIAGE=1 开启，默认 off） ----------
+// ---------- Phase 4：A 档机械清理（LIVING_MEMORY_AUTO_TRIAGE 开关，默认 on；LIVING_MEMORY_AUTO_TRIAGE=0 关） ----------
 // 只处理结构上可判定的两类，且只针对 status=inference（未治理推断）：
 //  ①A1 旧版本：同 subject 下有更晚条目在正文显式声明「纠正/取代/已过时」，且旧条目自身无此类声明
 //  ②A2 自指/过程性：subject 命中记忆系统自指，或正文命中待批准/待答问题清单/调试结论/git 提交号等过程标记
@@ -43,9 +43,9 @@ function autoTriageEnabled(): boolean {
     const v = getSettings()?.livingMemory?.autoTriage;
     if (typeof v === "boolean") return v;
   } catch {
-    /* 读不到设置按默认 off */
+    /* 读不到设置：落到下面的默认值 */
   }
-  return false;
+  return true; // 读不到设置按默认 on（LIVING_MEMORY_AUTO_TRIAGE=0 可关）
 }
 
 export function autoTriage(trigger: string): string[] {

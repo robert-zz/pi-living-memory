@@ -6,12 +6,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { cfg, clock, logger } from "./config";
+import { cfg, clock, logger, refreshConfig } from "./config";
 import { ACTIVE, type Entry, type Meta } from "./manifest";
-import { RECOVERY_DIR, newId } from "./paths";
+import { RECOVERY_DIR, isPaused, newId } from "./paths";
 import { normText } from "./text";
 import { entryStore } from "./stores/entry-store";
-import { addDays, defaultReviewAfter, isDue, today } from "./time";
+import { addDays, addDaysTo, defaultReviewAfter, isDue, today } from "./time";
 import { usageDaysAvailable, usedTimesBatch } from "./usage";
 
 export function fmt(e: Entry, withBody = true): string {
@@ -151,6 +151,94 @@ export function autoRenewAlive(limit = 20, dry = true): { renewed: string[]; ski
   // 有动作才落汇总行：没有续期时每轮开屏都写一行只会淹没审计日志
   if (renewed.length) logger.activity(`auto-renew n=${renewed.length} days=${AUTO_RENEW_DAYS} signal=${Math.floor(signalDays)}`);
   return { renewed, skipped, signalDays };
+}
+
+/** 自动过期的宽限期（天）与判定窗口：到期满 30 天且近 90 天没被召回使用过才自动清 */
+export const AUTO_EXPIRE_GRACE_DAYS = 30;
+const AUTO_EXPIRE_WINDOW = 90;
+
+/** 活动条目里「已到期」的那些：复核日或硬期限到点；两者都没有的条目不在自动过期的视野内 */
+function dueActiveRows(now: string) {
+  return entryStore.list().filter((e) => {
+    if (!ACTIVE.has(e.meta.status)) return false;
+    const ra = (e.meta.review_after ?? "").slice(0, 10);
+    const ea = (e.meta.expires_at ?? "").slice(0, 10);
+    return (!!ra && ra <= now) || (!!ea && ea <= now);
+  });
+}
+
+/**
+ * 到期满宽限期的条目自动过期——开屏 widget 上「N 条到期待复核」的自动出口。
+ * 候选必须**全部满足**，逐条都有理由：
+ *  ①活动（ACTIVE）且未暂停：过期只针对还在治理范围内的条目；/memory off 的人不被动数据
+ *  ②review_after 已到期满 AUTO_EXPIRE_GRACE_DAYS 天：刚到期的一段宽限期内交给人复核
+ *  ③expires_at 为空：有硬期限的条目是「真的会失效」，由人决定要不要清
+ *  ④kind ≠ relation 且 action_impact ≠ needs-confirm：关系信息与需确认事项永远不自动判
+ *  ⑤近 90 天没被召回使用过：被读到过的东西说明还有用，不自动清（续期那条路会接住它）
+ * 可逆：走 opExpire（移进 expired/ + 记 activity.log），restore 可还原，不做物理删除。
+ * `grace` 是已到期但未满宽限期的活动条目数（只用于通知文案，不写盘）；`dry=true` 只回预览。
+ */
+export function autoExpireDue(limit = 10, dry = true): { expired: string[]; grace: number; skipped: number } {
+  const c = refreshConfig();
+  // 三态开关的口径同 autoTriage：只有显式 "0" 整体关闭，其它值都按默认开
+  if (c.autoExpire === "0" || isPaused()) return { expired: [], grace: 0, skipped: 0 };
+  const graceDays = Number.isFinite(c.autoExpireDays) ? c.autoExpireDays : AUTO_EXPIRE_GRACE_DAYS;
+  const now = today();
+  const cutoff = addDaysTo(now, -graceDays);
+  let grace = 0;
+  let skipped = 0;
+  const cands: Array<{ id: string; reviewAfter: string }> = [];
+  for (const row of dueActiveRows(now)) {
+    const ra = (row.meta.review_after ?? "").slice(0, 10);
+    // 没有复核日（只因硬期限到期）：没有「到期多久」可言，一律交给人
+    if (!ra) {
+      skipped++;
+      continue;
+    }
+    // ② 未满宽限期：计数给通知文案，不动它
+    if (!cutoff || ra > cutoff) {
+      if (ra <= now) grace++;
+      else skipped++;
+      continue;
+    }
+    // ③④ 硬期限 / 关系类 / 需确认：人决定
+    if ((row.meta.expires_at ?? "").trim() || row.meta.kind === "relation" || row.meta.action_impact === "needs-confirm") {
+      skipped++;
+      continue;
+    }
+    cands.push({ id: row.id, reviewAfter: ra });
+  }
+  // ⑤ 批量读一次 usage.log：几十条到期时逐个读会把同一个文件翻几十遍
+  const uses = usedTimesBatch(
+    cands.map((x) => x.id),
+    AUTO_EXPIRE_WINDOW,
+  );
+  const clean = cands.filter((x) => {
+    if ((uses.get(x.id) ?? 0) >= 1) {
+      skipped++;
+      return false;
+    }
+    return true;
+  });
+  // 最老的先清：复核日早的条目积压最久；同日按 id 定序，保证 dry 预览与执行顺序一致
+  clean.sort((a, b) => (a.reviewAfter === b.reviewAfter ? (a.id < b.id ? -1 : 1) : a.reviewAfter < b.reviewAfter ? -1 : 1));
+  const target = clean.slice(0, limit);
+  const preview = target.map((x) => x.id);
+  if (dry) return { expired: preview, grace, skipped };
+  const expired: string[] = [];
+  for (const row of target) {
+    try {
+      const e = entryStore.get(row.id);
+      if (!e) continue;
+      opExpire(e, `auto-expire due=${graceDays}d`);
+      expired.push(e.meta.id);
+    } catch {
+      /* 单条写盘失败不影响其它条目过期 */
+    }
+  }
+  // 有动作才落汇总行：没有过期时每轮开屏都写一行只会淹没审计日志
+  if (expired.length) logger.activity(`auto-expire n=${expired.length} grace=${graceDays}`);
+  return { expired, grace, skipped };
 }
 
 export function opExpire(e: Entry, note?: string): string {
