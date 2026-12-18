@@ -11,6 +11,7 @@
 ### Changed
 
 - **召回基准题池维护：7 题 gold 重指到现役后继条目、5 题退役（gold 已随条目治理归档），`benchmarks/baseline.json` 重锚（question_count 70→65）**。
+- **召回基准题池再维护：8 题 gold 重指到 supersede 后的现役条目、q048 题面补条目用词（负式对偶），重锚 baseline 见下条**。
 
 ## [0.3.4] - 2026-12-13
 
