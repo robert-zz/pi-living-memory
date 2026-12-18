@@ -215,7 +215,8 @@ for (const c of selected) {
   seed(home, c.seed);
   const t0 = performance.now();
   const proc = Bun.spawn([process.execPath, SELF.replace(/run\.ts$/, "cases.ts"), c.id], {
-    env: { ...process.env, TEST_HOME: home, HOME: home },
+    // 默认中文 locale：既有中文断言不受宿主 LANG 影响；ui-locale-texts 用例在进程内自行覆盖并恢复
+    env: { ...process.env, TEST_HOME: home, HOME: home, LANG: "zh_CN.UTF-8", LC_ALL: "", LC_MESSAGES: "", LIVING_MEMORY_LANG: "" },
     stdout: "pipe",
     stderr: "pipe",
   });

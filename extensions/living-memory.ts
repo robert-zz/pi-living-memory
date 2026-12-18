@@ -24,6 +24,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import * as fs from "node:fs";
 
 import { cfg, clock, logger, refreshConfig, setClock, setConfig, setLogger, setSettingsReader } from "./src/config";
+import { texts, uiLang } from "./src/locale";
 import { PLUGIN_VERSION } from "./src/version";
 import { BACKUP_REMINDER_DAYS, backupMemory, lastBackupAgeDays } from "./src/backup";
 import { normSubject, textOf } from "./src/text";
@@ -175,7 +176,8 @@ function refreshWidget(ctx: any) {
       return;
     }
     const { pending, due } = briefIndex();
-    ctx.ui.setWidget("living-memory", due.length + pending.length > 0 ? [`长期记忆：${due.length} 条到期待复核 · ${pending.length} 条推断待确认 → /memory`] : []);
+    const T = texts(uiLang());
+    ctx.ui.setWidget("living-memory", due.length + pending.length > 0 ? [T.widget(due.length, pending.length)] : []);
   } catch {
     /* widget 是尽力而为 */
   }
@@ -881,25 +883,22 @@ function refreshProfile(dry = true): string {
   pi.on("session_start", async (event: any, ctx: any) => {
     logger.activity(`loaded version=${PLUGIN_VERSION} reason=${event.reason} gate=${cfg.extractGate ? "enforce" : "shadow"}`);
     try {
+      const T = texts(uiLang());
       // 自动治理每个本地日只跑一次（autopilot-day 戳）：戳在整段末尾才写，中途抛异常就留到下次会话重试。
       // 先清最老的（到期满 30 天且近 90 天没被召回），再给有召回信号的续期——两者候选不重叠，先清后续的日志更好读。
       if (!autopilotRanToday()) {
         const cleaned = autoTriage("session_start");
-        if (cleaned.length) ctx.ui.notify(`living memory 自动清理（A 档）${cleaned.length} 条：${cleaned.join("；")}`, "info");
+        if (cleaned.length) ctx.ui.notify(T.autoCleanup(cleaned.length, cleaned), "info");
         // 推断自动按事实：先按已存 confidence 追溯补判（A），再按证据累积判（B）
         const autoFacts = [...autoFactRetro(), ...autoFactEvidence()];
-        if (autoFacts.length)
-          ctx.ui.notify(`living memory 自动按事实处理 ${autoFacts.length} 条：${autoFacts.join("；")}`, "info");
+        if (autoFacts.length) ctx.ui.notify(T.autoFact(autoFacts.length, autoFacts), "info");
         // 到期满宽限期且近 90 天没被召回使用的条目自动过期：移进 expired/（restore 可还原），不物理删除
         let expiredNow: string[] = [];
         try {
           const due = autoExpireDue(10, false);
           expiredNow = due.expired;
           if (expiredNow.length)
-            ctx.ui.notify(
-              `living memory 自动过期 ${expiredNow.length} 条（到期满 ${AUTO_EXPIRE_GRACE_DAYS} 天且近 90 天未召回，可 restore 还原）：${expiredNow.slice(0, 3).join("、")}${expiredNow.length > 3 ? "…" : ""}`,
-              "info",
-            );
+            ctx.ui.notify(T.autoExpire(expiredNow.length, AUTO_EXPIRE_GRACE_DAYS, expiredNow), "info");
         } catch {
           /* 过期失败不吞掉后面的续期 */
         }
@@ -907,8 +906,7 @@ function refreshProfile(dry = true): string {
         let renewedNow: string[] = [];
         try {
           renewedNow = autoRenewAlive(20, false).renewed;
-          if (renewedNow.length)
-            ctx.ui.notify(`living memory 自动续期 ${renewedNow.length} 条（近 90 天有召回使用）：${renewedNow.join("；")}`, "info");
+          if (renewedNow.length) ctx.ui.notify(T.autoRenew(renewedNow.length, renewedNow), "info");
         } catch {
           /* 续期失败不吞掉后面的开屏提示 */
         }
@@ -918,45 +916,41 @@ function refreshProfile(dry = true): string {
       }
       // recovery/ 保留期轮转：只在有到期文件时才动，静默执行并记审计
       const rotated = rotateRecovery(cfg.recoveryRetainDays, false);
-      if (rotated.startsWith("已物理删除")) ctx.ui.notify(`living memory ${rotated}`, "info");
+      if (rotated.startsWith("已物理删除")) ctx.ui.notify(T.recoveryRotated(rotated), "info");
       // 项 5：只提示不自动搬（过期条目可归档 / summary 小节超阈值），避免每次启动都动文件
       if (refreshConfig().startHints) {
         const hints: string[] = [];
         const twins = legacyTwins();
-        if (twins) hints.push(`发现大写孪生文件 ${twins}（陈旧实例可能又写回来了）：/reload 后人工合并，否则写入会分叉`);
+        if (twins) hints.push(T.twinFiles(twins));
         const pc = entryStore.purgeExpired(30, true);
-        if (pc.candidates.length) hints.push(`过期 ${pc.candidates.length} 条可归档（living_memory action=purge_expired 预览）`);
+        if (pc.candidates.length) hints.push(T.purgeExpired(pc.candidates.length));
         const doneTodo = todoStore.index().done;
-        if (doneTodo > 0) hints.push(`todo.md 内已完成 ${doneTodo} 项可归档（/memory todo → 归档已完成）`);
+        if (doneTodo > 0) hints.push(T.doneTodo(doneTodo));
         const dueTodo = todoStore.dueRows();
         if (dueTodo.length) {
           const overdue = dueTodo.filter((r) => dueState(r.due) === "overdue").length;
-          hints.push(
-            `待办 ${dueTodo.length} 项 7 日内到期${overdue ? `（其中 ${overdue} 项已逾期）` : ""}：source=todo query="due:soon" 查看`,
-          );
+          hints.push(T.dueTodo(dueTodo.length, overdue));
         }
         const styleDue = styleScanOverdue(30) && entryStore.list().filter((r) => ACTIVE.has(r.meta.status ?? "explicit")).length >= 5;
-        if (styleDue) hints.push("画像 30 天未归纳：action=style_scan 出候选，再按证据改写 profile.md 的三、四节");
+        if (styleDue) hints.push(T.styleScan());
         const fail24 = recentExtractFailures(24);
         if (fail24.length) {
           const why = [...new Set(fail24.map((f) => f.reason))].join("/");
-          hints.push(`抽取 24h 内失败 ${fail24.length} 次（${why}）：source=extract 看原因与原文片段`);
+          hints.push(T.extractFailures(fail24.length, why));
         }
         const renewSignal = usageDaysAvailable();
-        if (renewSignal > 0 && renewSignal < 7)
-          hints.push(`召回使用信号仅 ${Math.floor(renewSignal)} 天（满 7 天后才开始自动续期到期条目）`);
+        if (renewSignal > 0 && renewSignal < 7) hints.push(T.recallSignal(Math.floor(renewSignal)));
         const backupAge = lastBackupAgeDays();
-        if (backupAge !== null && backupAge >= BACKUP_REMINDER_DAYS)
-          hints.push(`上次备份 ${Math.floor(backupAge)} 天前（action=backup 立即快照全库）`);
+        if (backupAge !== null && backupAge >= BACKUP_REMINDER_DAYS) hints.push(T.backupAge(Math.floor(backupAge)));
         const secs = summaryStore.index().length;
         if (secs > cfg.summaryKeep) {
           const autoKeep = refreshConfig().autoArchiveKeep;
           if (refreshConfig().autoArchive && secs > autoKeep) {
             const r = opSummaryArchive(autoKeep, false);
-            ctx.ui.notify(`living memory 自动归档（节数 ${secs} > ${autoKeep}）：${r}`, "info");
-          } else hints.push(`summary ${secs} 节 > ${cfg.summaryKeep}（action=summary_archive 预览）`);
+            ctx.ui.notify(T.autoArchive(secs, autoKeep, r), "info");
+          } else hints.push(T.summaryOverLimit(secs, cfg.summaryKeep));
         }
-        if (hints.length) ctx.ui.notify(`living memory ${hints.join(" · ")}`, "info");
+        if (hints.length) ctx.ui.notify(T.hintsHeader(hints), "info");
       }
       // 画像统计块：机械计数，幂等（无变化不写盘），静默刷新（与提示开关无关）
       if (refreshConfig().profileAuto) {

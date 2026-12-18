@@ -33,6 +33,7 @@ export const CASES: Meta[] = [
   { id: "archive-guard", title: "归档：qmd 缺失时降级为可读提示", seed: "basic" },
   { id: "hints", title: "提示：START_HINTS=1 过期可归档提醒；默认与 =0 静默", seed: "basic" },
   { id: "widget-follows-start-hints", title: "常驻 widget：跟随 START_HINTS（默认空 / =1 显示 / 空库清空 / 中途切换）", seed: "basic" },
+  { id: "ui-locale-texts", title: "文案：开屏提示与 widget 按 LANG 中英切换（默认中文）", seed: "basic" },
   { id: "legacy-twin", title: "兼容：大写孪生文件会提示人工合并", seed: "basic" },
   { id: "profile", title: "画像：STATS 块刷新 + 幂等不写盘", seed: "basic" },
   { id: "backup", title: "备份：memory/ 打包 + keep 轮转 + 失败文案", seed: "basic" },
@@ -608,6 +609,75 @@ async function body(id: string, home: string) {
       await L.handlers.session_start({ reason: "startup" }, ctx);
       const wEmpty = ctx.widgets["living-memory"] ?? [];
       ok("START_HINTS=1 且 due+pending=0 时 widget 为空", wEmpty.length === 0, JSON.stringify(ctx.widgets));
+      return;
+    }
+    case "ui-locale-texts": {
+      const { uiLang } = await import("./under-test/src/locale.ts");
+      const matrix: Array<[string, Record<string, string>, string]> = [
+        ["未设 env → zh", {}, "zh"],
+        ["LANG=zh_CN.UTF-8 → zh", { LANG: "zh_CN.UTF-8" }, "zh"],
+        ["LANG=en_US.UTF-8 → en", { LANG: "en_US.UTF-8" }, "en"],
+        ["LC_ALL=en_GB.UTF-8 覆盖 LANG=zh_CN → en", { LC_ALL: "en_GB.UTF-8", LANG: "zh_CN.UTF-8" }, "en"],
+        ["LIVING_MEMORY_LANG=en 覆盖 zh → en", { LIVING_MEMORY_LANG: "en", LANG: "zh_CN.UTF-8" }, "en"],
+        ["LIVING_MEMORY_LANG=zh 覆盖 en → zh", { LIVING_MEMORY_LANG: "zh", LANG: "en_US.UTF-8" }, "zh"],
+        ["LANG=C.UTF-8 → zh", { LANG: "C.UTF-8" }, "zh"],
+        ["LANG=EN_us 大小写不敏感 → en", { LANG: "EN_us" }, "en"],
+      ];
+      for (const [name, env, want] of matrix) {
+        const got = uiLang(env as NodeJS.ProcessEnv);
+        ok(`uiLang ${name}`, got === want, `${got} / ${JSON.stringify(env)}`);
+      }
+      const invalid = uiLang({ LIVING_MEMORY_LANG: "fr", LANG: "en_US.UTF-8" } as NodeJS.ProcessEnv);
+      ok("uiLang 非法 LIVING_MEMORY_LANG 回落 LANG → en", invalid === "en", invalid);
+
+      const prevEnv = {
+        LANG: process.env.LANG,
+        LC_ALL: process.env.LC_ALL,
+        LC_MESSAGES: process.env.LC_MESSAGES,
+        LIVING_MEMORY_LANG: process.env.LIVING_MEMORY_LANG,
+      };
+      const restoreEnv = () => {
+        for (const [k, v] of Object.entries(prevEnv)) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      };
+      try {
+        const L = await load(home, {
+          LIVING_MEMORY_START_HINTS: "1",
+          ...AUTO_OFF,
+          LANG: null,
+          LC_ALL: null,
+          LC_MESSAGES: null,
+          LIVING_MEMORY_LANG: null,
+        });
+        process.env.LANG = "en_US.UTF-8";
+        const ctxEn = mkCtx("/work/acme");
+        await L.handlers.session_start({ reason: "startup" }, ctxEn);
+        const notesEn = ctxEn.notes.join(" | ");
+        ok("LANG=en：开屏提示为英文头部", /Living memory:/.test(notesEn) && !notesEn.includes("长期记忆："), notesEn.slice(0, 160));
+        ok(
+          "LANG=en：开屏 hint 子句为英文",
+          /completed item\(s\) in todo\.md can be archived/.test(notesEn) && !notesEn.includes("可归档"),
+          notesEn.slice(0, 160),
+        );
+        const wEn = (ctxEn.widgets["living-memory"] ?? []).join("\n");
+        ok("LANG=en：widget 为英文", /^Living memory: \d+ due for review · \d+ inferences to confirm → \/memory$/.test(wEn), wEn);
+
+        process.env.LANG = "zh_CN.UTF-8";
+        const ctxZh = mkCtx("/work/acme");
+        await L.handlers.session_start({ reason: "startup" }, ctxZh);
+        const notesZh = ctxZh.notes.join(" | ");
+        ok(
+          "LANG=zh：开屏提示为中文原样",
+          notesZh.includes("living memory ") && /todo\.md 内已完成 \d+ 项可归档/.test(notesZh) && !notesZh.includes("Living memory:"),
+          notesZh.slice(0, 160),
+        );
+        const wZh = (ctxZh.widgets["living-memory"] ?? []).join("\n");
+        ok("LANG=zh：widget 为中文原样", /^长期记忆：\d+ 条到期待复核 · \d+ 条推断待确认 → \/memory$/.test(wZh), wZh);
+      } finally {
+        restoreEnv();
+      }
       return;
     }
     case "legacy-twin": {
