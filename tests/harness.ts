@@ -19,13 +19,17 @@ export const out = (r: any): string => {
 
 export function mkCtx(cwd = "/work/acme", opts: { hasUI?: boolean; confirm?: boolean } = {}) {
   const notes: string[] = [];
+  const widgets: Record<string, string[]> = {};
   const ctx = {
     cwd,
     hasUI: opts.hasUI ?? true,
     notes,
+    widgets,
     ui: {
       notify: (m: string) => notes.push(String(m)),
-      setWidget: () => {},
+      setWidget: (key: string, lines: string[]) => {
+        widgets[key] = Array.isArray(lines) ? lines.map(String) : [];
+      },
       setStatus: () => {},
       select: async () => undefined,
       confirm: async () => opts.confirm ?? true,

@@ -157,7 +157,7 @@ sequenceDiagram
     S-->>UI: 「过期 N 条可归档 · 已完成 N 项可归档 · 待办 7 日内到期 · 抽取失败 N 次 · summary 节数超限 · 上次备份 ≥7 天」
   end
   S->>P: refreshProfile(false)（幂等，无变化不写盘）
-  S->>UI: refreshWidget（常驻面板：活动/待确认/待办）
+  S->>UI: refreshWidget（常驻面板：「长期记忆：N 条到期待复核 · M 条推断待确认」；受 startHints 控制，默认关闭时清空）
 ```
 
 ### 自动治理（autopilot）：每个本地日一次，三档动作

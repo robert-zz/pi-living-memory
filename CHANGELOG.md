@@ -10,7 +10,7 @@
 
 - **`LIVING_MEMORY_AUTO_TRIAGE` 默认开启**：env 与 settings 都没表态时按 on（此前是 off），`LIVING_MEMORY_AUTO_TRIAGE=0` 仍可关；settings 里的 boolean 仍优先于默认值。
 - **自动治理改为每个本地日一次**：`session_start` 的写动作（A 档清理 / 自动按事实 / 自动过期 / 自动续期）整体被 `autopilot-day` 戳闸住，戳内容等于当天则跳过，跑完整段才落戳（中途抛异常则下个会话重试）；只读提示不受日闸影响（是否显示由 `LIVING_MEMORY_START_HINTS` 决定，默认关闭）。新增 `LIVING_MEMORY_AUTO_EXPIRE`（`0` 关掉自动过期）与 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）。
-- **`session_start` 开屏提示改为默认关闭（`LIVING_MEMORY_START_HINTS=1` 打开）；自动治理的动作回执不受影响，仍照常提示**：`extensions/src/config.ts` 的 `startHints` 从 `!== "0"` 翻成 `=== "1"`——只认 `1`，不设或任何其他值都算关（此前默认开、只有 `0` 才关）。开屏提示是只读播报（可归档到期条目 / 已完成待办、7 日内到期待办、画像 30 天未归纳、抽取失败、召回信号不足 7 天、上次备份距今天数、summary 节数超限）；自动清理 / 自动按事实 / 自动过期 / 自动续期 / 自动归档 / recovery 轮转这些真动了数据的回执仍照常通知。简报与常驻 widget 不受此开关影响。
+- **`session_start` 开屏提示与常驻 widget 改为默认关闭（`LIVING_MEMORY_START_HINTS=1` 打开）；自动治理的动作回执不受影响，仍照常提示**：`extensions/src/config.ts` 的 `startHints` 从 `!== "0"` 翻成 `=== "1"`——只认 `1`，不设或任何其他值都算关（此前默认开、只有 `0` 才关）。开屏提示是只读播报（可归档到期条目 / 已完成待办、7 日内到期待办、画像 30 天未归纳、抽取失败、召回信号不足 7 天、上次备份距今天数、summary 节数超限）；常驻 widget（`长期记忆：N 条到期待复核 · M 条推断待确认`）同样受 `LIVING_MEMORY_START_HINTS` 控制，关闭时显式清空；自动清理 / 自动按事实 / 自动过期 / 自动续期 / 自动归档 / recovery 轮转这些真动了数据的回执仍照常通知。简报不受此开关影响。
 
 ### Fixed
 

@@ -32,6 +32,7 @@ export const CASES: Meta[] = [
   { id: "index-selfheal", title: "索引：删掉三个派生索引后自愈", seed: "basic" },
   { id: "archive-guard", title: "归档：qmd 缺失时降级为可读提示", seed: "basic" },
   { id: "hints", title: "提示：START_HINTS=1 过期可归档提醒；默认与 =0 静默", seed: "basic" },
+  { id: "widget-follows-start-hints", title: "常驻 widget：跟随 START_HINTS（默认空 / =1 显示 / 空库清空 / 中途切换）", seed: "basic" },
   { id: "legacy-twin", title: "兼容：大写孪生文件会提示人工合并", seed: "basic" },
   { id: "profile", title: "画像：STATS 块刷新 + 幂等不写盘", seed: "basic" },
   { id: "backup", title: "备份：memory/ 打包 + keep 轮转 + 失败文案", seed: "basic" },
@@ -573,6 +574,37 @@ async function body(id: string, home: string) {
       const notesDef = ctx3.notes.join(" | ");
       ok("默认（不设 START_HINTS）静默", ctx3.notes.length === 0, notesDef.slice(0, 120));
       ok("默认不提示上次备份/可归档", !notesDef.includes("上次备份") && !notesDef.includes("可归档"), notesDef.slice(0, 120));
+      return;
+    }
+    case "widget-follows-start-hints": {
+      // 默认关闭：即使 basic 种子里 due > 0，开屏后常驻 widget 也为空（同 ctx 复用，便于验证「显式清空」）
+      const L = await load(home, { LIVING_MEMORY_START_HINTS: null, ...AUTO_OFF });
+      const ctx = mkCtx("/work/acme");
+      await L.handlers.session_start({ reason: "startup" }, ctx);
+      const wDep = ctx.widgets["living-memory"] ?? [];
+      ok("默认（不设 START_HINTS）widget 为空", wDep.length === 0, JSON.stringify(ctx.widgets));
+      // 会话中途 0 → 1：再次 session_start 触发 refreshWidget，widget 出现且模板完整、due > 0
+      process.env.LIVING_MEMORY_START_HINTS = "1";
+      await L.handlers.session_start({ reason: "startup" }, ctx);
+      const wOn = ctx.widgets["living-memory"] ?? [];
+      const onText = wOn.join("\n");
+      ok("START_HINTS=1 且 due > 0 显示常驻 widget", /^长期记忆：\d+ 条到期待复核 · \d+ 条推断待确认 → \/memory$/.test(onText), onText);
+      ok("START_HINTS=1 widget 的到期数 > 0", Number(onText.match(/(\d+) 条到期待复核/)?.[1] ?? "0") > 0, onText);
+      // 会话中途 1 → 0：同一 ctx 上 widget 必须被显式清空（不是留下旧内容）
+      process.env.LIVING_MEMORY_START_HINTS = "0";
+      await L.handlers.session_start({ reason: "startup" }, ctx);
+      const wOff = ctx.widgets["living-memory"] ?? [];
+      ok("中途 1→0 后 widget 被清空", wOff.length === 0, JSON.stringify(ctx.widgets));
+      // 会话中途 0 → 1：再次刷新后重新出现
+      process.env.LIVING_MEMORY_START_HINTS = "1";
+      await L.handlers.session_start({ reason: "startup" }, ctx);
+      const wBack = ctx.widgets["living-memory"] ?? [];
+      ok("中途 0→1 后 widget 重新出现", wBack.length === 1 && /^长期记忆：/.test(wBack[0]), JSON.stringify(ctx.widgets));
+      // 把唯一的到期条目 expire 掉 → due+pending === 0：=1 时 widget 为空
+      await L.call("living_memory_update", { action: "expire", id: "20260101-000002-c3d4" }, mkCtx("/work/acme"));
+      await L.handlers.session_start({ reason: "startup" }, ctx);
+      const wEmpty = ctx.widgets["living-memory"] ?? [];
+      ok("START_HINTS=1 且 due+pending=0 时 widget 为空", wEmpty.length === 0, JSON.stringify(ctx.widgets));
       return;
     }
     case "legacy-twin": {

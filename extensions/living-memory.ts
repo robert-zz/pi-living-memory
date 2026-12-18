@@ -165,10 +165,15 @@ function currentUserPrompt(event: any, ctx: any): string {
   return "";
 }
 
-/** 常驻 widget：只看索引（不读正文），到期/待确认条数为 0 就清空 */
+/** 常驻 widget：只看索引（不读正文），受 startHints 开关控制；到期/待确认条数为 0 就清空 */
 function refreshWidget(ctx: any) {
   try {
     if (!ctx?.hasUI) return;
+    // 开屏显示总开关：startHints 同时管只读提示与常驻 widget（默认关闭，LIVING_MEMORY_START_HINTS=1 才显示）
+    if (!refreshConfig().startHints) {
+      ctx.ui.setWidget("living-memory", []);
+      return;
+    }
     const { pending, due } = briefIndex();
     ctx.ui.setWidget("living-memory", due.length + pending.length > 0 ? [`长期记忆：${due.length} 条到期待复核 · ${pending.length} 条推断待确认 → /memory`] : []);
   } catch {
