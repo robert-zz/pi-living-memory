@@ -105,6 +105,7 @@ export const CASES: Meta[] = [
   { id: "renew-clears-expired-expiry", title: "续期：renew 清掉已过期的 expires_at / 未来硬期限保留", seed: "basic" },
   { id: "auto-expire-due", title: "过期：到期满 30 天且近 90 天未召回自动过期（可逆）", seed: "basic" },
   { id: "auto-expire-days-guard", title: "过期：AUTO_EXPIRE_DAYS 空串/0/非数字回落 30 天，不误清当天到期", seed: "basic" },
+  { id: "auto-expire-signal-guard", title: "过期：usage.log 信号覆盖不足 30 天整体不动作，满 30 天才过期", seed: "basic" },
   { id: "autopilot-daily-gate", title: "时机：autopilot 每个本地日只跑一次（日闸戳）", seed: "basic" },
   { id: "auto-triage-default-on", title: "清理：AUTO_TRIAGE 默认开启，=0 才关", seed: "basic" },
   { id: "summary-add-cwd-fallback", title: "实况：summary_add 缺 project 时按 cwd 目录名建节", seed: "basic" },
@@ -2229,7 +2230,8 @@ async function body(id: string, home: string) {
       );
       writeEntry(home, { id: E, kind: "constraint", subject: "硬期限戊", review_after: "2025-12-31", expires_at: "2025-12-31", body: "硬期限戊的正文。" });
       writeEntry(home, { id: F, kind: "outcome", subject: "被召回己", review_after: "2025-12-31", body: "被召回己的正文。" });
-      fs.writeFileSync(path.join(mem(home), "usage.log"), `[2026-01-20T00:00:00.000Z] recall ${F}\n`);
+      // 首行 60 天前（2026-01-31 冻结时钟）：usage.log 信号覆盖满 30 天，自动过期闸才放行；F 的召回仍在 90 天窗口内
+      fs.writeFileSync(path.join(mem(home), "usage.log"), `[2025-12-02T00:00:00.000Z] recall 00000000-0000-0000-0000-000000000000\n[2026-01-20T00:00:00.000Z] recall ${F}\n`);
       const L = await load(home, AUTO_OFF);
       const { setClock } = await import("./under-test/living-memory.ts");
       setClock({ now: () => Date.parse(`${todayStr}T00:00:00Z`), today: () => todayStr });
@@ -2273,6 +2275,8 @@ async function body(id: string, home: string) {
       const B = "20260105-000002-gb02"; // 29 天前到期 → 宽限期 7 天时该被清
       writeEntry(home, { id: A, kind: "constraint", subject: "当天到期甲", review_after: todayStr, body: "当天到期甲的正文。" });
       writeEntry(home, { id: B, kind: "outcome", subject: "廿九天前乙", review_after: "2026-01-02", body: "廿九天前乙的正文。" });
+      // 首行 60 天前：usage.log 信号覆盖满 30 天，本用例只校验 AUTO_EXPIRE_DAYS 回落
+      fs.writeFileSync(path.join(mem(home), "usage.log"), "[2025-12-02T00:00:00.000Z] recall 00000000-0000-0000-0000-000000000000\n");
       await load(home, AUTO_OFF);
       const { setClock } = await import("./under-test/living-memory.ts");
       setClock({ now: () => Date.parse(`${todayStr}T00:00:00Z`), today: () => todayStr });
@@ -2297,6 +2301,51 @@ async function body(id: string, home: string) {
       const seven = dryWithDays("7");
       ok("=7 正向对照：29 天前的被清、当天到期的不清", seven.expired.includes(B) && !seven.expired.includes(A) && seven.grace >= 1, JSON.stringify(seven));
       ok("全程 dry：A / B 都没被移走", exists(home, `entries/${A}.md`) && exists(home, `entries/${B}.md`) && !exists(home, `expired/${A}.md`) && !exists(home, `expired/${B}.md`));
+      setClock((await import("./under-test/src/config.ts")).systemClock);
+      return;
+    }
+    case "auto-expire-signal-guard": {
+      const todayStr = "2026-01-31";
+      const frozen = Date.parse(`${todayStr}T00:00:00Z`);
+      const day = 86400e3;
+      const X = "20260105-000001-sg01"; // 到期满 40 天：无信号/信号不足/行数多但首行新 都不该被清
+      const Y = "20260105-000002-sg02"; // 到期满 40 天：100 行但首行新（看覆盖天数不是条数）时用
+      writeEntry(home, { id: X, kind: "outcome", subject: "信号闸甲", review_after: "2025-12-22", body: "信号闸甲的正文。" });
+      await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      setClock({ now: () => frozen, today: () => todayStr });
+      const { autoExpireDue } = await import("./under-test/src/lifecycle.ts");
+      const usageFile = path.join(mem(home), "usage.log");
+      const dummy = "00000000-0000-0000-0000-000000000000";
+
+      // 1. 无 usage.log：整体不动作，返回形态与关闭时一致
+      const noSignalDry = autoExpireDue(10, true);
+      ok("无 usage.log → 返回空且计数全 0", JSON.stringify(noSignalDry) === JSON.stringify({ expired: [], grace: 0, skipped: 0 }), JSON.stringify(noSignalDry));
+      const noSignalRan = autoExpireDue(10, false);
+      ok("无 usage.log → 真跑也不清任何文件", noSignalRan.expired.length === 0 && exists(home, `entries/${X}.md`) && !exists(home, `expired/${X}.md`), `${JSON.stringify(noSignalRan)} / entries=${exists(home, `entries/${X}.md`)}`);
+
+      // 2. 首行 5 天前：信号覆盖不足 30 天，整体不动作
+      fs.writeFileSync(usageFile, `[${new Date(frozen - 5 * day).toISOString()}] recall ${dummy}\n`);
+      const fiveDayDry = autoExpireDue(10, true);
+      ok("首行 5 天前 → expired 为空", fiveDayDry.expired.length === 0, JSON.stringify(fiveDayDry));
+      const fiveDayRan = autoExpireDue(10, false);
+      ok("首行 5 天前 → 真跑也不清文件", fiveDayRan.expired.length === 0 && exists(home, `entries/${X}.md`) && !exists(home, `expired/${X}.md`), `${JSON.stringify(fiveDayRan)} / entries=${exists(home, `entries/${X}.md`)}`);
+
+      // 3. 正向对照：首行 60 天前，到期满 40 天且未召回的条目被清
+      fs.writeFileSync(usageFile, `[${new Date(frozen - 60 * day).toISOString()}] recall ${dummy}\n`);
+      const fullSignalRan = autoExpireDue(10, false);
+      ok("首行 60 天前正向对照 → 到期满 40 天的条目被清", fullSignalRan.expired.includes(X), JSON.stringify(fullSignalRan));
+      ok("正向对照后被清条目移入 expired/", !exists(home, `entries/${X}.md`) && exists(home, `expired/${X}.md`), `entries=${exists(home, `entries/${X}.md`)} expired=${exists(home, `expired/${X}.md`)}`);
+
+      // 4. 闸读 usageDaysAvailable()（首行时间）而不是行数：100 行但首行 3 天前 → 仍不动作
+      writeEntry(home, { id: Y, kind: "outcome", subject: "信号闸乙", review_after: "2025-12-22", body: "信号闸乙的正文。" });
+      const manyLines = Array.from({ length: 100 }, (_, i) => `[${new Date(frozen - 3 * day + i * 1000).toISOString()}] recall ${dummy}`).join("\n");
+      fs.writeFileSync(usageFile, `${manyLines}\n`);
+      const manyDry = autoExpireDue(10, true);
+      ok("100 行但首行 3 天前 → expired 为空（看覆盖天数不是条数）", manyDry.expired.length === 0, JSON.stringify(manyDry));
+      const manyRan = autoExpireDue(10, false);
+      ok("100 行但首行 3 天前 → 真跑也不清文件", manyRan.expired.length === 0 && exists(home, `entries/${Y}.md`) && !exists(home, `expired/${Y}.md`), `${JSON.stringify(manyRan)} / entries=${exists(home, `entries/${Y}.md`)}`);
+
       setClock((await import("./under-test/src/config.ts")).systemClock);
       return;
     }

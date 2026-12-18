@@ -155,6 +155,8 @@ export function autoRenewAlive(limit = 20, dry = true): { renewed: string[]; ski
 
 /** 自动过期的宽限期（天）与判定窗口：到期满 30 天且近 90 天没被召回使用过才自动清 */
 export const AUTO_EXPIRE_GRACE_DAYS = 30;
+/** 自动过期要求的使用信号最低覆盖天数：usage.log 不足这么多天时「近 90 天未召回」不可信，整体不自动清 */
+export const AUTO_EXPIRE_MIN_SIGNAL_DAYS = 30;
 const AUTO_EXPIRE_WINDOW = 90;
 
 /** 活动条目里「已到期」的那些：复核日或硬期限到点；两者都没有的条目不在自动过期的视野内 */
@@ -175,6 +177,8 @@ function dueActiveRows(now: string) {
  *  ③expires_at 为空：有硬期限的条目是「真的会失效」，由人决定要不要清
  *  ④kind ≠ relation 且 action_impact ≠ needs-confirm：关系信息与需确认事项永远不自动判
  *  ⑤近 90 天没被召回使用过：被读到过的东西说明还有用，不自动清（续期那条路会接住它）
+ *  ⑥使用信号覆盖够：usageDaysAvailable() ≥ AUTO_EXPIRE_MIN_SIGNAL_DAYS（30 天）。usage.log 自 2026-12-08 才开始记录，
+ *    覆盖不足时「近 90 天未召回」不可信，整体不自动过期（冷启动防误清；usage.log 轮转后 30 天内同样保守暂停）
  * 可逆：走 opExpire（移进 expired/ + 记 activity.log），restore 可还原，不做物理删除。
  * `grace` 是已到期但未满宽限期的活动条目数（只用于通知文案，不写盘）；`dry=true` 只回预览。
  */
@@ -182,6 +186,8 @@ export function autoExpireDue(limit = 10, dry = true): { expired: string[]; grac
   const c = refreshConfig();
   // 三态开关的口径同 autoTriage：只有显式 "0" 整体关闭，其它值都按默认开
   if (c.autoExpire === "0" || isPaused()) return { expired: [], grace: 0, skipped: 0 };
+  // ⑥ 使用信号覆盖不足：冷启动期没有「近 90 天未召回」可言，整体不自动过期
+  if (usageDaysAvailable() < AUTO_EXPIRE_MIN_SIGNAL_DAYS) return { expired: [], grace: 0, skipped: 0 };
   // 宽限期下限 1 天：0 天等于「今天到期就清」，任何来源的 0 都必须回落到默认值
   const graceDays = Number.isFinite(c.autoExpireDays) && c.autoExpireDays >= 1 ? Math.floor(c.autoExpireDays) : AUTO_EXPIRE_GRACE_DAYS;
   const now = today();

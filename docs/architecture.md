@@ -147,7 +147,7 @@ sequenceDiagram
   Note over T: A1 已被更新的版本取代 / A2 自指或过程性 → expire
   T-->>UI: notify「自动清理 N 条」（有动作才提示）
   S->>RC: rotateRecovery(180 天)，仅在有到期快照时动手
-  S->>S: autoExpireDue(10)（到期满 30 天 + 无硬期限 + 非 relation/needs-confirm + 近 90 天零召回）
+  S->>S: autoExpireDue(10)（到期满 30 天 + 无硬期限 + 非 relation/needs-confirm + 近 90 天零召回 + usage.log 覆盖 ≥30 天）
   S-->>UI: notify「自动过期 N 条（可 restore 还原）」（有动作才提示）
   S->>S: autoRenewAlive(20)（usage.log 信号 ≥7 天才动作）
   S-->>UI: notify「自动续期 N 条」（有动作才提示）
@@ -164,7 +164,7 @@ sequenceDiagram
 
 `session_start` 里除提示外的写动作整体被 `autopilot-day` 戳闸住：戳文件内容等于 `clock.today()` 就跳过，跑完整段才落戳（中途抛异常则不落，下个会话重试）。三档动作按顺序：
 
-1. **过期**（`autoExpireDue(10, false)`）：候选必须**全部满足**——活动条目、`review_after` 到期满 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）天、`expires_at` 为空、非 `relation` 且 `action_impact ≠ needs-confirm`、近 90 天**零**召回使用（`usedTimesBatch` 一次批量读）。单轮上限 10 条，超出留到下次，最老的先清。走 `opExpire`：写 `status=expired` → 搬进 `expired/` → 记 `expire … note=auto-expire due=30d` 与 `auto-expire n=N grace=30`，**不做物理删除**，`restore` 可还原。
+1. **过期**（`autoExpireDue(10, false)`）：候选必须**全部满足**——活动条目、`review_after` 到期满 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）天、`expires_at` 为空、非 `relation` 且 `action_impact ≠ needs-confirm`、近 90 天**零**召回使用（`usedTimesBatch` 一次批量读）、且 `usage.log` 覆盖满 `AUTO_EXPIRE_MIN_SIGNAL_DAYS`（30）天——**使用信号覆盖不足 30 天时整体不自动过期**（冷启动防误清；`usage.log` 轮转后 30 天内同样保守暂停）。单轮上限 10 条，超出留到下次，最老的先清。走 `opExpire`：写 `status=expired` → 搬进 `expired/` → 记 `expire … note=auto-expire due=30d` 与 `auto-expire n=N grace=30`，**不做物理删除**，`restore` 可还原。
 2. **续期**（`autoRenewAlive(20, false)`）：已到期且近 90 天至少 2 个不同日期被召回使用 → 只把 `review_after` 延长 30 天（`auto-renew n=N days=30 signal=D`）。
 3. **机械清理**（`autoTriage("session_start")`，默认开）：只 expire 未治理推断里的自指 / 过程性 / 被更晚条目取代的旧版本。
 

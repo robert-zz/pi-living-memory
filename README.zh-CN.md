@@ -125,7 +125,7 @@ pi install /path/to/pi-living-memory
 
 **自动治理每个本地日只跑一次**（`autopilot-day` 戳记上次跑的本地日；同一天再开新会话整段跳过，戳在这段末尾才写，中途抛异常就留到下次会话重试）。按顺序做三件事：
 
-1. **过期清洗**（开屏 widget 上「N 条到期待复核」的自动出口）——一条条目必须**同时满足**才会被自动过期：活动、`review_after` 已过去满 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）天、没有 `expires_at` 硬期限、不是 `relation` 也不是 `needs-confirm`、近 90 天一次都没被召回。单轮最多 10 条（其余留到下次），逐条移进 `expired/`，`activity.log` 记 `expire … note=auto-expire due=30d` 与汇总行 `auto-expire n=N grace=30`。**可逆**：`restore` 能取回。
+1. **过期清洗**（开屏 widget 上「N 条到期待复核」的自动出口）——一条条目必须**同时满足**才会被自动过期：活动、`review_after` 已过去满 `LIVING_MEMORY_AUTO_EXPIRE_DAYS`（默认 30）天、没有 `expires_at` 硬期限、不是 `relation` 也不是 `needs-confirm`、近 90 天一次都没被召回；且 `usage.log` 覆盖满 `AUTO_EXPIRE_MIN_SIGNAL_DAYS`（30）天，覆盖不足时整体不自动过期（冷启动防误清；轮转后 30 天内保守暂停）。单轮最多 10 条（其余留到下次），逐条移进 `expired/`，`activity.log` 记 `expire … note=auto-expire due=30d` 与汇总行 `auto-expire n=N grace=30`。**可逆**：`restore` 能取回。
 2. **按召回使用续期**——召回命中真进了简报时往 `usage.log` 追加一行 `recall <id> …`（同一 id 当天只记一次，不写条目、不动索引）。对「已到期 + 近 90 天至少 2 个不同日期被召回使用」的活动条目续期 30 天，记 `auto-renew n=N days=30 signal=D`；`usage.log` 累计不足 7 天时整体不动作，只在开屏提示里说明信号还在积累。
 3. **A 档机械清理**未治理推断里的自指 / 过程性 / 被更晚条目取代的旧版本。
 
@@ -144,7 +144,7 @@ pi install /path/to/pi-living-memory
 | `LIVING_MEMORY_EXTRACT_GATE` | 开 | `0` 时抽取硬闸（引文溯源 + 结构性垃圾）只记录不拦（影子模式） |
 | `LIVING_MEMORY_AUTO_TRIAGE` | 开 | `0` 关掉会话启动自动清理（A 档） |
 | `LIVING_MEMORY_AUTO_EXPIRE` | 开 | `0` 关掉到期条目的自动过期 |
-| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | 到期满多少天且无召回信号才自动过期；空值 / 非数字 / `0` / 负数一律按 30 天处理（不出现「0 天宽限」） |
+| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | 到期满多少天且无召回信号才自动过期；空值 / 非数字 / `0` / 负数一律按 30 天处理（不出现「0 天宽限」）；需 `usage.log` 覆盖满 30 天 |
 | `LIVING_MEMORY_NO_AUTO_REVIEW` | 关 | 关掉复核期自动标 pending |
 | `LIVING_MEMORY_RECOVERY_DAYS` | 180 | recovery 快照保留天数 |
 | `LIVING_MEMORY_SUMMARY_KEEP` | 60 | 自动归档保留的小节数 |

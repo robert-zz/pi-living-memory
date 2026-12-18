@@ -169,7 +169,7 @@ No matter how many entries the library holds, the context never blows up.
 
 **Autopilot runs once per local day** (the `autopilot-day` stamp records the last run; a second session started the same day skips the whole block, and the stamp is written last so an exception simply retries next session). It does three mechanical things, in this order:
 
-1. **Expire stale entries** — an entry is auto-expired only when **all** of these hold: it is active, `review_after` passed at least `LIVING_MEMORY_AUTO_EXPIRE_DAYS` (default 30) days ago, it has no `expires_at` hard deadline, it is neither `relation` nor `needs-confirm`, and it has not been recalled at all in the last 90 days. At most 10 per run (the rest waits for the next day); each one moves into `expired/` with `activity.log` lines `expire … note=auto-expire due=30d` and `auto-expire n=N grace=30`. This is reversible: `restore` puts it back.
+1. **Expire stale entries** — an entry is auto-expired only when **all** of these hold: it is active, `review_after` passed at least `LIVING_MEMORY_AUTO_EXPIRE_DAYS` (default 30) days ago, it has no `expires_at` hard deadline, it is neither `relation` nor `needs-confirm`, and it has not been recalled at all in the last 90 days. Nothing is auto-expired at all until `usage.log` covers at least `AUTO_EXPIRE_MIN_SIGNAL_DAYS` (30) days (cold-start guard; also a conservative 30-day pause after `usage.log` rotation). At most 10 per run (the rest waits for the next day); each one moves into `expired/` with `activity.log` lines `expire … note=auto-expire due=30d` and `auto-expire n=N grace=30`. This is reversible: `restore` puts it back.
 2. **Renew entries that are demonstrably in use** — a recall hit that actually made it into the brief appends one line to `usage.log` (`recall <id> ...`, at most once per id per day, no entry write, no index churn). A due entry recalled on at least 2 different days in the last 90 days is renewed for 30 days (`auto-renew n=N days=30 signal=D`). Below 7 days of `usage.log` history the extension renews nothing and only says the signal is still accumulating in the startup hints.
 3. **Tier-A mechanical cleanup** of inferred entries (self-reference / procedural / superseded old versions).
 
@@ -188,7 +188,7 @@ The red lines never move: no automatic `confirm`, no automatic handling of `rela
 | `LIVING_MEMORY_EXTRACT_GATE` | on | `0` records gate hits without blocking (shadow mode) |
 | `LIVING_MEMORY_AUTO_TRIAGE` | on | `0` disables session-start auto cleanup (tier A) |
 | `LIVING_MEMORY_AUTO_EXPIRE` | on | `0` disables automatic expiry of entries past their grace period |
-| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | days past `review_after` before an unused entry is expired automatically; an empty, non-numeric, `0` or negative value is treated as 30, never as a 0-day grace period |
+| `LIVING_MEMORY_AUTO_EXPIRE_DAYS` | 30 | days past `review_after` before an unused entry is expired automatically; an empty, non-numeric, `0` or negative value is treated as 30, never as a 0-day grace period; requires at least 30 days of `usage.log` coverage (`AUTO_EXPIRE_MIN_SIGNAL_DAYS`) |
 | `LIVING_MEMORY_NO_AUTO_REVIEW` | off | disables auto-marking entries pending at their review date |
 | `LIVING_MEMORY_RECOVERY_DAYS` | 180 | days `recovery/` snapshots are kept |
 | `LIVING_MEMORY_SUMMARY_KEEP` | 60 | active sections kept in summary.md |
