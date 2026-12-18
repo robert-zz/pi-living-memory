@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-18T07:59:22.010Z",
-  "git_head": "69d2d9aec3be55fd6a1a61bf2a86c7e9e56d4d7f",
+  "generated_at": "2026-12-18T08:38:40.631Z",
+  "git_head": "1b617eb59a60b5e1b83b69d8472e2f4e3bec8ff7",
   "entry_count": 200,
   "question_count": 65,
-  "recall_at_3": 0.7555555555555555,
-  "recall_at_5": 0.7555555555555555,
-  "mrr_at_3": 0.7148148148148148,
-  "refusal_accuracy": 0.7,
-  "brief_chars_mean": 1253.2769230769231
+  "recall_at_3": 0.9333333333333333,
+  "recall_at_5": 0.9333333333333333,
+  "mrr_at_3": 0.877777777777778,
+  "refusal_accuracy": 0.75,
+  "brief_chars_mean": 1250.1692307692308
 }

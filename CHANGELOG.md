@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-18
+
+（0.3.4 未在 npm 上架，本版一并包含其改动）
+
 ### Fixed
 
 - **自动抽取请求补 `x-opencode-session` 路由头**：`extensions/src/extract.ts` 的 `runExtraction` 直调 `complete()` 时未传 `sessionId`，opencode.ai 网关对缺头请求回 `400 MissingSessionID`（`stopReason=error`、`content=[]`），导致 12-17 起自动抽取全部失败。现在从 `ctx.sessionManager.getSessionId()` 取会话 id 经 `extractionCallOptions` 传入（缺省回落进程级随机 id），主会话与测试 harness 都能正常路由。
