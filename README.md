@@ -219,9 +219,9 @@ Each turn the brief runs BM25 over the index rows using **this turn's user messa
 · 召回（按本轮提问）：[subject](first 8 chars of id) · ...
 ```
 
-Index rows carry `toks` (v=3 format: Chinese bigrams + ASCII whole words, the latter only when length >= 3, plus the six 2-letter technical abbreviations `ai/ci/pr/ui/db/ss`, override with `LIVING_MEMORY_RECALL_2L`). Recall never reads bodies; after a hit the full text is fetched by id with `living_memory`.
+Index rows carry `toks` (v=6 format: Chinese bigrams + ASCII whole words, the latter only when length >= 3, plus the six 2-letter technical abbreviations `ai/ci/pr/ui/db/ss`, override with `LIVING_MEMORY_RECALL_2L`). Recall never reads bodies; after a hit the full text is fetched by id with `living_memory`.
 
-Before scoring it filters high-frequency Chinese tokens (`df/N > 5%`; disabled below 20 entries) and requires at least 2 valid token hits; with only 1 hit, only ASCII proper nouns pass (`idf >= 3.5`, e.g. staging/tauri). ASCII whole words bypass the frequency gate, so technical identifiers such as npm/2fa stay discriminative however often they appear.
+Before scoring it filters high-frequency Chinese tokens (`df/N > 8%`; disabled below 20 entries) and requires at least 2 valid token hits; with only 1 hit, only ASCII proper nouns pass (`idf >= 3.5`, e.g. staging/tauri). A coverage gate also rejects the query unless at least half of the tokens that entered scoring matched (`hits / active >= 0.5`), and both gates must pass. ASCII whole words bypass the frequency gate, so technical identifiers such as npm/2fa stay discriminative however often they appear.
 
 `LIVING_MEMORY_RECALL=0` disables it; `LIVING_MEMORY_RECALL_MAX_ROWS` caps the rows scored.
 

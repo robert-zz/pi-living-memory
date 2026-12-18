@@ -169,8 +169,8 @@ pi install /path/to/pi-living-memory
 ## 按问题召回
 
 简报每轮会按**本轮用户消息**在索引行上跑一次 BM25，只补 3 条未进分档的相关条目，附在简报末尾：`· 召回（按本轮提问）：[subject](id 前 8 位) · …`。
-索引行带 `toks`（v=3 格式：中文 bigram + ASCII 整词，后者只留长度 ≥3，外加 `ai/ci/pr/ui/db/ss` 六个 2 字母技术缩写白名单，可用 `LIVING_MEMORY_RECALL_2L` 覆盖），召回阶段不读正文；命中后仍按 id 用 `living_memory` 取全文。
-打分前先过滤中文高频词元（`df/N > 5%`，如 用户/域名/发布/英文；语料 <20 条不启用），并要求至少 2 个有效词元命中；只命中 1 个时仅放行 ASCII 专名（`idf ≥ 3.5`，如 staging/tauri）。ASCII 整词豁免高频闸门——npm/2fa 这类技术标识符出现再多也仍有区分度。
+索引行带 `toks`（v=6 格式：中文 bigram + ASCII 整词，后者只留长度 ≥3，外加 `ai/ci/pr/ui/db/ss` 六个 2 字母技术缩写白名单，可用 `LIVING_MEMORY_RECALL_2L` 覆盖），召回阶段不读正文；命中后仍按 id 用 `living_memory` 取全文。
+打分前先过滤中文高频词元（`df/N > 8%`，如 用户/域名/发布/英文；语料 <20 条不启用），并要求至少 2 个有效词元命中；只命中 1 个时仅放行 ASCII 专名（`idf ≥ 3.5`，如 staging/tauri）。另加覆盖率闸：命中词元 / 参与打分词元 < 0.5 判空召回（与最少命中闸同时必须满足，单 ASCII 例外只在参与打分词元 ≤2 个时仍生效）。ASCII 整词豁免高频闸门——npm/2fa 这类技术标识符出现再多也仍有区分度。
 `LIVING_MEMORY_RECALL=0` 关闭；`LIVING_MEMORY_RECALL_MAX_ROWS` 限制参与打分的行数。
 零命中的 `source=entries` 查询会追加到 `miss.log`（保留 200 行），`LIVING_MEMORY_MISS_LOG=0` 关闭。
 

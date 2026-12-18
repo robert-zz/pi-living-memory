@@ -35,12 +35,12 @@ function dirStamp(): string {
   }
 }
 
-// 索引里的标题是摘要不是全文：中文每字 3 字节，160 字会让索引逼近正文体积
+// 索引里的标题是摘要不是全文：取正文第一条非标题行截到 160 字符；中文每字 3 字节，标题变长会让 index.json 明显变大（换取正文首行的词也能进 toks 被召回）
 const titleOf = (body: string) =>
   body
     .split("\n")
     .map((l) => l.trim())
-    .find((l) => l && !l.startsWith("#"))?.slice(0, 40) ?? "";
+    .find((l) => l && !l.startsWith("#"))?.slice(0, 160) ?? "";
 
 /**
  * entries 的存储接口：策略层只经它访问条目，不直接碰 fs 与派生索引。

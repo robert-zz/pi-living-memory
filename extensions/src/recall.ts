@@ -9,14 +9,16 @@ import { tokensOf } from "./text";
 
 /** 只有这些状态的条目能进召回；推断（inference）仍须人工确认，不直接当事实引用 */
 export const RECALL_STATUS = new Set(["confirmed", "explicit", "event"]);
-/** 高频词元闸门：中文词元 df/N 大于 5% 不参与打分（用户/域名/发布/英文这类常见词） */
-const RECALL_STOP_DF = 0.05;
+/** 高频词元闸门：中文词元 df/N 大于 8% 不参与打分（用户/域名/发布/英文这类常见词） */
+const RECALL_STOP_DF = 0.08;
 /** ASCII 整词判定（tokensOf 已小写）：豁免高频闸门，并独享单命中例外（见下方不对称说明） */
 const RECALL_ASCII = /^[a-z0-9]+$/;
 /** 条目少于 20 条时 df/N 没有统计意义（1 条就能占 10%），不启用高频词元闸门 */
 const RECALL_STOP_MIN_DOCS = 20;
 /** 单命中例外：只命中 1 个 ASCII 整词且 idf ≥ 3.5（staging/tauri 这类专名）才放行 */
 const RECALL_SINGLE_IDF = 3.5;
+/** 覆盖率闸：命中词元数 / 参与打分词元数 < 0.5 判为空召回（查询里一半以上参与打分的词元都没命中，宁缺勿滥） */
+const RECALL_MIN_COVERAGE = 0.5;
 
 /**
  * 召回第一阶段：只在索引行（meta.subject/title/toks）上算 BM25，绝不读 entries 正文。
@@ -24,7 +26,7 @@ const RECALL_SINGLE_IDF = 3.5;
  *
  * 中文与 ASCII 两套规则为什么不对称：中文 bigram 切不出「专名」，域名/自己/岗位 这类通用词
  * 在 N=85 时 idf 也能到 3.5+，单命中放行几乎全是假阳性（「域名在哪里注册」召回 FoxyProxy 规则）；
- * 所以中文词元一律按 df/N > 5% 过滤，且不享受单命中例外。ASCII 整词是技术标识符
+ * 所以中文词元一律按 df/N > 8% 过滤，且不享受单命中例外。ASCII 整词是技术标识符
  * （npm/2fa/staging/tauri），出现频率高也仍有区分度，因此豁免高频闸门，并独享 idf ≥ 3.5 的单命中例外。
  */
 export function rankRecall(
@@ -54,8 +56,8 @@ export function rankRecall(
   const df = new Map<string, number>();
   for (const d of docs) for (const t of qToks) if (d.tf.has(t)) df.set(t, (df.get(t) ?? 0) + 1);
   const N = docs.length;
-  // 高频词元不参与打分：df/N > 5% 的中文词（用户/域名/发布/英文）区分度太低，留着只会把无关条目顶上来；
-  // ASCII 整词豁免（npm/2fa 在本库出现 >5% 但仍是技术标识符，过滤掉会把正确的 npm 条目一起弄丢）。
+  // 高频词元不参与打分：df/N > 8% 的中文词（用户/域名/发布/英文）区分度太低，留着只会把无关条目顶上来；
+  // ASCII 整词豁免（npm/2fa 在本库出现 >8% 但仍是技术标识符，过滤掉会把正确的 npm 条目一起弄丢）。
   // 库里条目太少时比例没有统计意义（1 条就能占 10%），此时不过滤，交给下面的最少命中闸门。
   const active =
     N >= RECALL_STOP_MIN_DOCS
@@ -91,7 +93,9 @@ export function rankRecall(
       return { id: d.row.id, subject: d.row.meta.subject ?? "", title: d.row.title ?? "", score, hits, maxIdf, subHit, singleAscii };
     })
     // 最少命中：2 个不同词元；或 1 个 ASCII 专名且 idf ≥ 3.5（中文单命中一律不放行）
-    .filter((x) => x.score > 0 && (x.hits >= 2 || (x.hits === 1 && x.singleAscii && x.maxIdf >= RECALL_SINGLE_IDF)));
+    .filter((x) => x.score > 0 && (x.hits >= 2 || (x.hits === 1 && x.singleAscii && x.maxIdf >= RECALL_SINGLE_IDF)))
+    // 覆盖率闸：与最少命中闸同时必须满足；单 ASCII 例外因此只在 active.length <= 2 时还能生效
+    .filter((x) => x.hits / active.length >= RECALL_MIN_COVERAGE);
   scored.sort((a, b2) => b2.score - a.score || Number(b2.subHit) - Number(a.subHit) || (a.id < b2.id ? 1 : -1));
   // 返回条数：默认 3（向后兼容）；<=0 返回空；非有限值回落到默认 3；大于候选数时自然截断
   const topK = Number.isFinite(k) ? Math.max(0, Math.floor(k)) : 3;

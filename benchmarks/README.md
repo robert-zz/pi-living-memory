@@ -120,7 +120,7 @@ Bun 会在进程启动时缓存 `os.homedir()`，只改 `process.env.HOME` 不�
 ## 已知边界（不在本基准里做）
 
 - 不做答案生成质量判定（LLM 判分不在门禁内）。
-- 不调整召回打分/DF 门槛：`absent` 误召回只作诊断输出（`absent 未判空`），要改算法请走独立提案。
+- 本基准不调参：`absent` 误召回只作诊断输出（`absent 未判空`），召回算法改动走独立提案并在 `CHANGELOG.md` 记录。
 - `questions.jsonl` 的 `q` / `gold` 只由人工维护；runner 只校验结构（cat 合法、absent 的 gold 必空、id 不重复）。
 
 ## 已知限制：过度召回（2026-12-01 调查，结论不修改）
