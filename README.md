@@ -9,8 +9,6 @@ metadata (`kind`, `status`, `scope`, expiry, review); engineering state and todo
 two plain-markdown documents; every store keeps a derived index, so the per-turn prompt
 cost stays flat as the library grows.
 
-![pi-living-memory demo](https://raw.githubusercontent.com/robert-zz/pi-living-memory/main/docs/img/08-demo.gif)
-
 **Install** - `pi install npm:pi-living-memory`, or `git:` / a local path.
 
 **Store** - everything lives in `~/.pi/agent/memory/`: `entries/`, `todo.md`, `summary.md`,
@@ -46,7 +44,7 @@ as `peerDependencies` and never bundled; a physical copy would bypass Pi's modul
 1. **Writes to disk**: creates directories under `~/.pi/agent/memory/`, writes entries and files such as `index.json`. Removing the extension does not remove these files.
 2. **Sends conversation to the model (on by default)**: at the end of each session (`agent_settled`), the extension sends this turn's conversation slice (your prompts and the tail of assistant replies) to **your own configured model provider** for one extraction pass that proposes facts worth remembering. Scheduling is local code and the call goes through your existing model channel, **no third-party service**, but the text does reach that provider and is billed against your tokens. Set `LIVING_MEMORY_EXTRACT=0` to opt out.
 3. **May auto-promote inference to fact (on by default)**: extracted candidates with `basis=inference` and `confidence >= 0.85` are written as `status=confirmed` (`LIVING_MEMORY_AUTO_FACT` tunes the threshold, `1` disables promotion). `relation` and `action_impact=needs-confirm` are never auto-promoted.
-4. **Session-start hints and persistent widget (off by default)**: read-only broadcasts such as the expired count, todos due, a profile not summarized for 30 days, or the age of the last backup when it is 7+ days old, plus the persistent widget line `长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`. They never touch data; `LIVING_MEMORY_START_HINTS=1` enables both the hints and the widget (off clears the widget). The hint and widget copy switches to English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en` (default Chinese; `LIVING_MEMORY_LANG=zh|en` forces it). Notifications for actions that really changed data (auto-cleanup, auto-promotion, auto-expire, auto-renew, auto-archive, recovery rotation) are separate and always on.
+4. **Session-start hints and persistent widget (on by default)**: read-only broadcasts such as the expired count, todos due, a profile not summarized for 30 days, or the age of the last backup when it is 7+ days old, plus the persistent widget line `长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`. They never touch data; `LIVING_MEMORY_START_HINTS=0` disables both the hints and the widget (and clears the widget). The hint and widget copy switches to English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en` (default Chinese; `LIVING_MEMORY_LANG=zh|en` forces it). Notifications for actions that really changed data (auto-cleanup, auto-promotion, auto-expire, auto-renew, auto-archive, recovery rotation) are separate and always on.
 
 All data is plain markdown + JSON: no database, no network reporting. To wipe it completely run `rm -rf ~/.pi/agent/memory` (back it up first).
 
@@ -149,7 +147,7 @@ Valid values:
 
 Why strict: an illegal date makes `ageDays` NaN, the purge rule "keep the last N days" stops working and the entry can be treated as purgeable; a misspelled `status` (say `explici`) keeps an entry **out of the brief and out of recall forever**, while the file still looks present.
 
-Self-check: `living_memory source=lint`. Session-start hints also report structural problems (off by default; `LIVING_MEMORY_START_HINTS=1` enables them, and the same switch shows the persistent widget). Hint/widget copy follows the locale: English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en`, Chinese by default; `LIVING_MEMORY_LANG=zh|en` overrides.
+Self-check: `living_memory source=lint`. Session-start hints also report structural problems (on by default; `LIVING_MEMORY_START_HINTS=0` turns them off, and the same switch clears the persistent widget). Hint/widget copy follows the locale: English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en`, Chinese by default; `LIVING_MEMORY_LANG=zh|en` overrides.
 
 ## Brief and session-start hints
 
@@ -165,7 +163,7 @@ Each turn's brief has a hard cap (`LIVING_MEMORY_BRIEF_MAX_CHARS`, 2400 characte
 
 No matter how many entries the library holds, the context never blows up.
 
-`session_start` hints only report, never touch data: due entries that can be archived, completed todos that can be archived, extraction failures in the last 24h, summary sections above the limit, and a backup at least 7 days old (with its age). They are **off by default** — `LIVING_MEMORY_START_HINTS=1` turns them on; any value other than `1` leaves them off. The same switch also controls the persistent widget (`长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`): off by default, and turning it off explicitly clears the widget. Both the hint block and the widget switch to English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en` (default Chinese unchanged); `LIVING_MEMORY_LANG=zh|en` forces a language. Autopilot notifications are not hints: auto-cleanup, auto-promotion, auto-expire, auto-renew, auto-archive and recovery rotation always notify because they really changed data.
+`session_start` hints only report, never touch data: due entries that can be archived, completed todos that can be archived, extraction failures in the last 24h, summary sections above the limit, and a backup at least 7 days old (with its age). They are **on by default** — `LIVING_MEMORY_START_HINTS=0` turns them off; any other value (or unset) leaves them on. The same switch also controls the persistent widget (`长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`): on by default, and setting `0` explicitly clears the widget. Both the hint block and the widget switch to English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en` (default Chinese unchanged); `LIVING_MEMORY_LANG=zh|en` forces a language. Autopilot notifications are not hints: auto-cleanup, auto-promotion, auto-expire, auto-renew, auto-archive and recovery rotation always notify because they really changed data.
 
 **Autopilot runs once per local day** (the `autopilot-day` stamp records the last run; a second session started the same day skips the whole block, and the stamp is written last so an exception simply retries next session). It does three mechanical things, in this order:
 
@@ -201,7 +199,7 @@ The red lines never move: no automatic `confirm`, no automatic handling of `rela
 | `LIVING_MEMORY_AUTO_FACT_DAYS` | 3 | distinct days the evidence must cover (tier B precondition) |
 | `LIVING_MEMORY_AUTO_FACT_SCORE` | 0.80 | composite score threshold for evidence promotion (defaults to `LIVING_MEMORY_PROMOTE_THRESHOLD`) |
 | `LIVING_MEMORY_PROMOTE_THRESHOLD` | 0.80 | composite score threshold for inference promotion (used by `promote_scan`) |
-| `LIVING_MEMORY_START_HINTS` | off | `1` enables session-start read-only hints (archivable due entries / completed todos, overdue todos, profile not summarized for 30 days, extraction failures, weak recall signal, backup age, summary sections over the limit) and the persistent widget (`长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`); off clears the widget; copy is English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en`, Chinese by default |
+| `LIVING_MEMORY_START_HINTS` | on | `0` disables session-start read-only hints (archivable due entries / completed todos, overdue todos, profile not summarized for 30 days, extraction failures, weak recall signal, backup age, summary sections over the limit) and the persistent widget (`长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`); `0` clears the widget; copy is English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en`, Chinese by default |
 | `LIVING_MEMORY_LANG` | follows locale | force session-start hint/widget language: `zh` or `en` (overrides `LANG`/`LC_ALL`/`LC_MESSAGES`; invalid values fall back to the locale) |
 | `LIVING_MEMORY_QMD` | auto-detected | qmd executable used for archive snapshot search |
 | `LIVING_MEMORY_QMD_TIMEOUT_MS` | 60000 | qmd call timeout |

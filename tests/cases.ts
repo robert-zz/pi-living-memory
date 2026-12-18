@@ -31,8 +31,8 @@ export const CASES: Meta[] = [
   { id: "routing", title: "审计：长条目建议迁 summary", seed: "routing" },
   { id: "index-selfheal", title: "索引：删掉三个派生索引后自愈", seed: "basic" },
   { id: "archive-guard", title: "归档：qmd 缺失时降级为可读提示", seed: "basic" },
-  { id: "hints", title: "提示：START_HINTS=1 过期可归档提醒；默认与 =0 静默", seed: "basic" },
-  { id: "widget-follows-start-hints", title: "常驻 widget：跟随 START_HINTS（默认空 / =1 显示 / 空库清空 / 中途切换）", seed: "basic" },
+  { id: "hints", title: "提示：默认开（与 =1）提示过期可归档提醒；=0 静默", seed: "basic" },
+  { id: "widget-follows-start-hints", title: "常驻 widget：跟随 START_HINTS（默认开显示 / =1 显示 / 空库清空 / 中途切换）", seed: "basic" },
   { id: "ui-locale-texts", title: "文案：开屏提示与 widget 按 LANG 中英切换（默认中文）", seed: "basic" },
   { id: "legacy-twin", title: "兼容：大写孪生文件会提示人工合并", seed: "basic" },
   { id: "profile", title: "画像：STATS 块刷新 + 幂等不写盘", seed: "basic" },
@@ -559,7 +559,7 @@ async function body(id: string, home: string) {
       return;
     }
     case "hints": {
-      // 开屏提示默认关闭：断言提示存在的分支必须显式 START_HINTS=1
+      // 开屏提示默认开启：=1 与不设都提示，只有 =0 静默
       const L = await load(home, { LIVING_MEMORY_START_HINTS: "1", ...AUTO_OFF });
       // 已过期的条目要先真的落到 expired/ 才算“可归档候选”
       await L.call("living_memory_update", { action: "expire", id: "20260101-000002-c3d4" });
@@ -576,24 +576,25 @@ async function body(id: string, home: string) {
       const L3 = await load(home, { LIVING_MEMORY_START_HINTS: null, ...AUTO_OFF });
       await L3.handlers.session_start({ reason: "startup" }, ctx3);
       const notesDef = ctx3.notes.join(" | ");
-      ok("默认（不设 START_HINTS）静默", ctx3.notes.length === 0, notesDef.slice(0, 120));
-      ok("默认不提示上次备份/可归档", !notesDef.includes("上次备份") && !notesDef.includes("可归档"), notesDef.slice(0, 120));
+      ok("默认（不设 START_HINTS）提示过期可归档", /过期 \d+ 条可归档/.test(notesDef), notesDef.slice(0, 120));
+      ok("默认（不设 START_HINTS）提示已完成待办可归档", /已完成 \d+ 项可归档/.test(notesDef), notesDef.slice(0, 120));
       return;
     }
     case "widget-follows-start-hints": {
-      // 默认关闭：即使 basic 种子里 due > 0，开屏后常驻 widget 也为空（同 ctx 复用，便于验证「显式清空」）
+      // 默认开启：basic 种子里 due > 0，开屏后常驻 widget 即显示（同 ctx 复用，便于验证「显式清空」）
       const L = await load(home, { LIVING_MEMORY_START_HINTS: null, ...AUTO_OFF });
       const ctx = mkCtx("/work/acme");
       await L.handlers.session_start({ reason: "startup" }, ctx);
       const wDep = ctx.widgets["living-memory"] ?? [];
-      ok("默认（不设 START_HINTS）widget 为空", wDep.length === 0, JSON.stringify(ctx.widgets));
-      // 会话中途 0 → 1：再次 session_start 触发 refreshWidget，widget 出现且模板完整、due > 0
+      const depText = wDep.join("\n");
+      ok("默认（不设 START_HINTS）widget 显示", /^长期记忆：\d+ 条到期待复核 · \d+ 条推断待确认 → \/memory$/.test(depText), JSON.stringify(ctx.widgets));
+      ok("默认启用 widget 的到期数 > 0", Number(depText.match(/(\d+) 条到期待复核/)?.[1] ?? "0") > 0, depText);
+      // 显式 =1：再次 session_start 触发 refreshWidget，widget 仍完整显示且 due > 0
       process.env.LIVING_MEMORY_START_HINTS = "1";
       await L.handlers.session_start({ reason: "startup" }, ctx);
       const wOn = ctx.widgets["living-memory"] ?? [];
       const onText = wOn.join("\n");
       ok("START_HINTS=1 且 due > 0 显示常驻 widget", /^长期记忆：\d+ 条到期待复核 · \d+ 条推断待确认 → \/memory$/.test(onText), onText);
-      ok("START_HINTS=1 widget 的到期数 > 0", Number(onText.match(/(\d+) 条到期待复核/)?.[1] ?? "0") > 0, onText);
       // 会话中途 1 → 0：同一 ctx 上 widget 必须被显式清空（不是留下旧内容）
       process.env.LIVING_MEMORY_START_HINTS = "0";
       await L.handlers.session_start({ reason: "startup" }, ctx);

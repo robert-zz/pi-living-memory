@@ -170,7 +170,7 @@ function currentUserPrompt(event: any, ctx: any): string {
 function refreshWidget(ctx: any) {
   try {
     if (!ctx?.hasUI) return;
-    // 开屏显示总开关：startHints 同时管只读提示与常驻 widget（默认关闭，LIVING_MEMORY_START_HINTS=1 才显示）
+    // 开屏显示总开关：startHints 同时管只读提示与常驻 widget（默认开启，LIVING_MEMORY_START_HINTS=0 才关）
     if (!refreshConfig().startHints) {
       ctx.ui.setWidget("living-memory", []);
       return;

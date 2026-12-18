@@ -6,6 +6,11 @@
 
 - 开屏提示与常驻 widget 文案支持英文（`LANG`/`LC_ALL`/`LC_MESSAGES` 以 `en` 开头时自动英文，可用 `LIVING_MEMORY_LANG=zh|en` 强制；默认中文不变）
 
+### Changed
+
+- **开屏提示与常驻 widget 恢复默认开启（`LIVING_MEMORY_START_HINTS=0` 关闭）**：`extensions/src/config.ts` 的 `startHints` 从 `=== "1"` 改回 `!== "0"`，不设或其他值都算开，只有 `0` 才关（关闭时仍清空 widget）；0.3.4 曾改为默认关闭。
+- **README 去掉 `docs/img/08-demo.gif` 展示**：删掉 `README.md` 顶部的 GIF 图片引用（文件本身保留，仍可查看）。
+
 ## [0.3.5] - 2026-12-18
 
 ### Fixed

@@ -49,8 +49,8 @@ bun run.ts --list       # 列出用例
 | `index-selfheal` | 删掉三个派生索引后按需重建（entries / todo / summary），手改 `summary.md` 被看见 |
 | `archive-guard` | qmd 缺失时 `source=archive` 降级为可读提示，不抛异常 |
 | `legacy-twin` | 只剩大写文件名时加载即改名（内容保留）；大小写并存时 `session_start` 提示人工合并，且不吞掉孪生文件 |
-| `hints` | `LIVING_MEMORY_START_HINTS=1` 时提示过期可归档、`todo.md` 内已完成项；默认关闭（不设 env 也静默）与 `=0` 都静默 |
-| `widget-follows-start-hints` | 常驻 widget 跟随 `LIVING_MEMORY_START_HINTS`：默认空、`=1` 且 due>0 时显示模板文案、`=1` 且 due+pending=0 时为空、会话中途 1→0 显式清空与 0→1 重新出现；文案默认中文，`LANG` 以 en 开头自动英文，`LIVING_MEMORY_LANG=zh|en` 可强制 |
+| `hints` | 默认开启（不设 env）与 `LIVING_MEMORY_START_HINTS=1` 都提示过期可归档、`todo.md` 内已完成项；`=0` 静默 |
+| `widget-follows-start-hints` | 常驻 widget 跟随 `LIVING_MEMORY_START_HINTS`：默认开启且 due>0 时显示模板文案、`=1` 仍显示、`=1` 且 due+pending=0 时为空、会话中途 1→0 显式清空与 0→1 重新出现；文案默认中文，`LANG` 以 en 开头自动英文，`LIVING_MEMORY_LANG=zh|en` 可强制 |
 | `ui-locale-texts` | `uiLang()` 矩阵（`LIVING_MEMORY_LANG` 优先、`LC_ALL`/`LC_MESSAGES`/`LANG` 顺序、`en*` 大小写不敏感，默认中文）；开屏提示与 widget 在 `LANG=en_US.UTF-8` 下为英文、`LANG=zh_CN.UTF-8` 下中文原样 |
 | `profile` | STATS 块刷新、正文不被覆盖、第二次幂等不写盘 |
 | `lock` | 两进程各写 8 条待办 → 16/16 全在、无重复、原有条目不丢 |

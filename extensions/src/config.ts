@@ -61,7 +61,7 @@ export interface Config {
   extractTimeoutMs: number;
   /** LIVING_MEMORY_EXTRACT_GATE=0：抽取硬闸只记录不拦（影子模式） */
   extractGate: boolean;
-  /** LIVING_MEMORY_START_HINTS=1：session_start 开屏显示总开关，同时管只读提示与常驻 widget（默认关闭，只认 "1"） */
+  /** LIVING_MEMORY_START_HINTS=0：session_start 开屏显示总开关，同时管只读提示与常驻 widget（默认开启，只认 "0" 关闭） */
   startHints: boolean;
   /** LIVING_MEMORY_AUTO_ARCHIVE_KEEP：自动归档 summary 的保留节数 */
   autoArchiveKeep: number;
@@ -109,8 +109,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     extractModel: (env.LIVING_MEMORY_EXTRACT_MODEL ?? "").trim(),
     extractTimeoutMs: Number(env.LIVING_MEMORY_EXTRACT_TIMEOUT_MS ?? 20000),
     extractGate: env.LIVING_MEMORY_EXTRACT_GATE !== "0",
-    // 默认关闭：开屏显示（只读提示 + 常驻 widget）多数人不需要每次都看；LIVING_MEMORY_START_HINTS=1 才打开
-    startHints: env.LIVING_MEMORY_START_HINTS === "1",
+    // 默认开启：开屏显示（只读提示 + 常驻 widget）；LIVING_MEMORY_START_HINTS=0 才关闭
+    startHints: env.LIVING_MEMORY_START_HINTS !== "0",
     autoArchiveKeep: Number(env.LIVING_MEMORY_AUTO_ARCHIVE_KEEP ?? 120),
     autoArchive: env.LIVING_MEMORY_AUTO_ARCHIVE === "1",
     profileAuto: env.LIVING_MEMORY_PROFILE_AUTO !== "0",
