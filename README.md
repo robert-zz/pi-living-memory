@@ -221,7 +221,7 @@ Each turn the brief runs BM25 over the index rows using **this turn's user messa
 
 Index rows carry `toks` (v=3 format: Chinese bigrams + ASCII whole words, the latter only when length >= 3, plus the six 2-letter technical abbreviations `ai/ci/pr/ui/db/ss`, override with `LIVING_MEMORY_RECALL_2L`). Recall never reads bodies; after a hit the full text is fetched by id with `living_memory`.
 
-Before scoring it filters high-frequency Chinese tokens (`df/N > 8%`; disabled below 20 entries) and requires at least 2 valid token hits; with only 1 hit, only ASCII proper nouns pass (`idf >= 3.5`, e.g. staging/tauri). ASCII whole words bypass the frequency gate, so technical identifiers such as npm/2fa stay discriminative however often they appear.
+Before scoring it filters high-frequency Chinese tokens (`df/N > 8%`; disabled below 20 entries) and requires at least 2 valid token hits; with only 1 hit, only ASCII proper nouns pass (`idf >= 3.8`, e.g. staging/tauri). ASCII whole words bypass the frequency gate, so technical identifiers such as npm/2fa stay discriminative however often they appear.
 
 `LIVING_MEMORY_RECALL=0` disables it; `LIVING_MEMORY_RECALL_MAX_ROWS` caps the rows scored.
 

@@ -13,6 +13,7 @@
 - **召回高频词元闸门从 0.05 调到 0.08**：`extensions/src/recall.ts` 的 `RECALL_STOP_DF` 现在过滤 `df/N > 8%` 的中文词元（仍只对 N≥20 生效）。
 - **召回基准题池维护：7 题 gold 重指到现役后继条目、5 题退役（gold 已随条目治理归档），`benchmarks/baseline.json` 重锚（question_count 70→65）**。
 - **召回基准题池再维护：8 题 gold 重指到 supersede 后的现役条目、q048 题面补条目用词（负式对偶），重锚 baseline 见下条**。
+- **单命中 ASCII 例外的高 idf 阈值从 3.5 提到 3.8**：`extensions/src/recall.ts` 的 `RECALL_SINGLE_IDF` 现在要求单命中的 ASCII 整词 `idf ≥ 3.8` 才放行（中文单命中仍一律不放行），减少同域弱相关条目被单命中放行；基准 Recall@3 维持 0.9333、absent 拒答 0.7000→0.7500（15/20）。
 
 ## [0.3.4] - 2026-12-13
 

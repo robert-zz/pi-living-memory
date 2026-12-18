@@ -125,6 +125,8 @@ Bun 会在进程启动时缓存 `os.homedir()`，只改 `process.env.HOME` 不�
 
 ## 已知限制：过度召回（2026-12-01 调查，结论不修改）
 
+> 后续（2026-12-18）：单命中 ASCII 例外阈值已从 3.5 提到 3.8（`extensions/src/recall.ts:19`），absent 拒答 0.7000→0.7500（15/20），Recall@3 维持 0.9333（q025 的 `journal` idf=4.05 仍高于阈值）；本节为 2026-12-01 调查时的历史记录。
+
 **结论：保留 `idf ≥ 3.5` 的单 ASCII 词例外，不改召回打分逻辑。** 口径为 70 题（absent 20）、`entry_count` 246（2026-12-01 调查时口径；当前题池 65 题（absent 20）、候选 200，与 `benchmarks/baseline.json` 一致）。
 
 - 单 token 例外 3 道（`extensions/src/recall.ts:19`「单个 ASCII 词 idf ≥ 3.5 即放行」）：`q056`（google）、`q062`（fiverr）、`q069`（cloudflare）。

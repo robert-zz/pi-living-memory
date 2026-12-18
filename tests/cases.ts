@@ -53,7 +53,7 @@ export const CASES: Meta[] = [
   { id: "recall-off", title: "召回：LIVING_MEMORY_RECALL=0 不注入", seed: "basic" },
   { id: "recall-stopword", title: "召回：中文高频词元被过滤且不单独放行", seed: "basic" },
   { id: "recall-ascii-exempt", title: "召回：高频 ASCII 整词仍参与打分", seed: "basic" },
-  { id: "recall-single-token", title: "召回：单命中只认 ASCII 专名（idf ≥3.5）", seed: "basic" },
+  { id: "recall-single-token", title: "召回：单命中只认 ASCII 专名（idf ≥3.8）", seed: "basic" },
   { id: "recall-hitcount", title: "召回：被过滤词元不计入最少命中数", seed: "basic" },
   { id: "recall-ascii-short", title: "召回：2 字母技术缩写白名单（ai/ci/pr/ui/db/ss）", seed: "basic" },
   { id: "recall-k1", title: "召回：k=1 只回排序首条", seed: "basic" },
@@ -982,17 +982,17 @@ async function body(id: string, home: string) {
       return;
     }
     case "recall-single-token": {
-      // 语料 66 条，df=1 时 idf ≈3.8（≥3.5）：只有 ASCII 专名能过，中文单命中与普通 ASCII 词都不行
+      // 语料 67 条，df=1 时 idf ≈3.81（≥3.8）：只有 ASCII 专名能过，中文单命中与普通 ASCII 词都不行
       addGlobal(home, { id: "20251231-999501-tau1", subject: "tauri 打包构建", body: "tauri 打包构建配置。" });
       addGlobal(home, { id: "20251231-999502-rel1", subject: "release 版本记录一", body: "release 版本记录一。" });
       addGlobal(home, { id: "20251231-999503-rel2", subject: "release 版本记录二", body: "release 版本记录二。" });
       addGlobal(home, { id: "20251231-999504-iso1", subject: "隔离策略备忘", body: "隔离策略说明。" });
-      addFillers(home, 60);
+      addFillers(home, 61);
       const L = await load(home, AUTO_OFF);
-      ok("中文单命中即使 idf ≥3.5 也不召回", (await recallOf(L, "隔离")) === "", "");
-      ok("ASCII 普通词单命中 idf <3.5 不召回", (await recallOf(L, "release")) === "", "");
+      ok("中文单命中即使 idf ≥3.8 也不召回", (await recallOf(L, "隔离")) === "", "");
+      ok("ASCII 普通词单命中 idf <3.8 不召回", (await recallOf(L, "release")) === "", "");
       const ascii = await recallOf(L, "tauri");
-      ok("ASCII 专名单命中 idf ≥3.5 召回", ascii.includes("tauri 打包构建"), ascii.slice(0, 100));
+      ok("ASCII 专名单命中 idf ≥3.8 召回", ascii.includes("tauri 打包构建"), ascii.slice(0, 100));
       return;
     }
     case "recall-hitcount": {
@@ -1072,19 +1072,23 @@ async function body(id: string, home: string) {
       const { tokensOf } = await import("./under-test/src/text.ts");
       const row = (id: string, subject: string) => ({ id, meta: { id, status: "explicit", subject }, title: subject, toks: tokensOf(`${subject} ${subject}`) });
       const corpus: any[] = [];
-      // 桥接 df=3/50=6%（<8% 参与打分）、常用 df=6/50=12%（>8% 被滤）、specialword df=1/50=2%（ASCII 专名）
+      // 桥接 df=3/66=4.5%（<8% 参与打分）、常用 df=6/66=9.1%（>8% 被滤）、specialword df=1/66=1.5%
       for (let i = 0; i < 2; i++) corpus.push(row(`20251231-999001-df0${i}`, `桥接 填充${i}`));
       corpus.push(row("20251231-999003-df03", "桥接 专名"));
       for (let i = 0; i < 5; i++) corpus.push(row(`20251231-99901${i}-df1${i}`, `常用 填充${i}`));
       corpus.push(row("20251231-999020-df20", "常用 专名"));
       corpus.push(row("20251231-999021-df21", "specialword 填充"));
-      while (corpus.length < 50) corpus.push(row(`20251231-99903${String(corpus.length).padStart(2, "0")}-dff${corpus.length}`, `填充条目${corpus.length}`));
+      while (corpus.length < 66) corpus.push(row(`20251231-99903${String(corpus.length).padStart(2, "0")}-dff${corpus.length}`, `填充条目${corpus.length}`));
       const ids = (q: string) => rankRecall(q, corpus, undefined, 20).map((h: any) => h.id);
       const hitA = ids("桥接 常用 专名 孤立");
-      ok("df/N=6% 的中文词元参与打分（桥接命中目标）", hitA.includes("20251231-999003-df03"), hitA.join(","));
-      ok("df/N=12%>8% 的高频词元被滤（只靠常用的条目不召回）", !hitA.includes("20251231-999020-df20"), hitA.join(","));
+      ok("df/N=4.5% 的中文词元参与打分（桥接命中目标）", hitA.includes("20251231-999003-df03"), hitA.join(","));
+      ok("df/N=9.1%>8% 的高频词元被滤（只靠常用的条目不召回）", !hitA.includes("20251231-999020-df20"), hitA.join(","));
       const single = ids("甲一 乙二 丙三 specialword");
-      ok("长问句只命中 1 个 ASCII 专名（idf≥3.5）仍放行", single.includes("20251231-999021-df21"), single.join(","));
+      ok("长问句只命中 1 个 ASCII 专名（idf≈3.799<3.8）判空", !single.includes("20251231-999021-df21") && single.length === 0, single.join(","));
+      // 再补 1 条到 N=67：df=1 时 idf≈3.814 ≥3.8，同一查询放行（锁阈值边界）
+      corpus.push(row("20251231-999040-df40", "填充条目边界"));
+      const above = ids("甲一 乙二 丙三 specialword");
+      ok("补到 N=67 后 idf≈3.814≥3.8 放行（锁阈值边界）", above.includes("20251231-999021-df21"), above.join(","));
       return;
     }
     case "auto-renew-alive": {
