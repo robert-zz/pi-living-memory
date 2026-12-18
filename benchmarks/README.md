@@ -1,13 +1,13 @@
 # 基准（召回 + 抽取回放）
 
 回答「这次改动有没有把真实提问的检索变差」——只评检索，不做全自动答案判定。
-70 条真实提问的 `gold` 是期望命中的条目 id；答案对不对由人工抽检校准（见文末）。
+65 条真实提问的 `gold` 是期望命中的条目 id；答案对不对由人工抽检校准（见文末）。
 另含 `--extract` 抽取决策回放：只测「解析 → 归一 → 硬闸 → 冲突/配额」这层，不联网、报告型、不进发布门禁（见文末）。
 
 ```
 benchmarks/
-  questions.jsonl     # 70 题：{id, q, cat, scope, gold}；gold=[] 表示 absent（20 题，库里没有）
-  questions-retired.jsonl  # 3 题：退役金标原行 + retired_at / retire_reason
+  questions.jsonl     # 65 题：{id, q, cat, scope, gold}；gold=[] 表示 absent（20 题，库里没有）
+  questions-retired.jsonl  # 8 题：退役金标原行 + retired_at / retire_reason
   extract-gold.jsonl  # 37 条抽取回放夹具：model_out + expect（录制样本，脱敏）
   run.ts              # 跑分 + 自检 + 基线门禁（--extract 走抽取回放）
   baseline.json       # 发布门禁基线（--update-baseline 生成）
@@ -24,7 +24,7 @@ benchmarks/
 | 拒答准确率 | 只算 `absent` 类（`gold=[]`）：返回空数组才算对，非空即错；`正确数 / absent 题数`（absent 题回答非空即判失败；分母 = absent 题数，当前 20 题）。门禁按「不低于基线 −5pp」比较（见门禁语义） |
 | 检索耗时 p50/p95 | 每题「scope 过滤 + `rankRecall(q, corpus, undefined, 5)`」的墙钟耗时，最近秩百分位 |
 | 读盘字节 | 评估阶段前后 `/proc/self/io` 的 `rchar` 差；含 `buildBrief` 读 profile/todo 的开销（`rankRecall` 本身不读盘）；非 Linux 打印 `n/a` 不报错 |
-| 注入字符 | 每题 `buildBrief(undefined, q).length`，输出总和与均值（均值为总长 / 70） |
+| 注入字符 | 每题 `buildBrief(undefined, q).length`，输出总和与均值（均值为总长 / 65） |
 
 召回状态口径沿用 `RECALL_STATUS`（`confirmed` / `explicit` / `event`），与线上召回一致。
 `scope` 用假 cwd `/bench/<token>` 走 `inScope`：`global` 条目在任何 scope 下都可见，与线上行为一致；`scope=null` 表示不限定（全库）。
@@ -48,6 +48,7 @@ benchmarks/
 3. **题集增删必须重跑基准**：跑一次 `bun benchmarks/run.ts`（必要时 `bun benchmarks/run.ts --update-baseline`），并在 PR / commit 说明里记下 Recall@3 变化。
 4. **id 单调递增且不回收**：退役题进 `questions-retired.jsonl`，原 id 永久留空号（如 `q026`/`q032`/`q033`）；
    不重编号、不复用，新增题一律取 `max(id)+1` 起顺延。`loadQuestions` 对重复 id 直接报错，是这条规则的技术兜底。
+5. **题池随条目治理维护**：`gold` 被复核 `expire` 且无 active 后继的题退役到 `questions-retired.jsonl`，有后继则改指针。
 
 ## 门禁语义
 
@@ -69,7 +70,7 @@ benchmarks/
 
 - `Recall@3 ≥ 0.40`
 - `absent 判空率 ≥ baseline.refusal_accuracy − 5pp`（无基线时 `≥ 0.50`，行内打印实际门槛）
-- `70 题全部跑完无异常`
+- `65 题全部跑完无异常`
 
 ## 复现
 
@@ -108,11 +109,11 @@ Bun 会在进程启动时缓存 `os.homedir()`，只改 `process.env.HOME` 不�
 | 拒答行为是否变差 | `自检` 的拒答门槛行（`≥基线 −5pp` 与实际值）+ `拒答准确率` 行 + `absent 未判空（诊断）` 列出的题号与误召回 id |
 | 注入成本是否膨胀 | `注入字符` 行的「总 / 均」；均值进 baseline，可直接跨版本对比 |
 | 检索是否变慢 / 读盘是否变多 | `检索耗时 p50/p95` 行 + `读盘字节` 行 |
-| 本次结果是否可信 | `自检` 段三条 PASS/FAIL（Recall 下限、拒答下限、70 题跑完无异常） |
+| 本次结果是否可信 | `自检` 段三条 PASS/FAIL（Recall 下限、拒答下限、65 题跑完无异常） |
 
 ## 人工抽检校准（20 条）
 
-自动指标只认 id 命中，不判答案是否切题。发布前从 70 题里固定抽 20 条（建议每 3 题取 1 条，覆盖六类），
+自动指标只认 id 命中，不判答案是否切题。发布前从 65 题里固定抽 20 条（建议每 3 题取 1 条，覆盖六类），
 逐条看 top3 的 `subject` 是否真能回答 `q`：明显不切题的命中在 `questions.jsonl` 里修正 `gold` 并记 issue。
 抽检结论不回写 `baseline.json`，只改题集——题集变更后必须重跑 `--update-baseline`。
 
@@ -124,7 +125,7 @@ Bun 会在进程启动时缓存 `os.homedir()`，只改 `process.env.HOME` 不�
 
 ## 已知限制：过度召回（2026-12-01 调查，结论不修改）
 
-**结论：保留 `idf ≥ 3.5` 的单 ASCII 词例外，不改召回打分逻辑。** 口径为 70 题（absent 20）、`entry_count` 246，与 `benchmarks/baseline.json` 一致。
+**结论：保留 `idf ≥ 3.5` 的单 ASCII 词例外，不改召回打分逻辑。** 口径为 70 题（absent 20）、`entry_count` 246（2026-12-01 调查时口径；当前题池 65 题（absent 20）、候选 200，与 `benchmarks/baseline.json` 一致）。
 
 - 单 token 例外 3 道（`extensions/src/recall.ts:19`「单个 ASCII 词 idf ≥ 3.5 即放行」）：`q056`（google）、`q062`（fiverr）、`q069`（cloudflare）。
 - 通用中文 bigram 3 道：`q054`（什么/第二）、`q058`（上架/状态）、`q063`（业者/者的）；与单 token 例外无关。

@@ -8,6 +8,10 @@
 - **模型调用失败记为 `request-failed` 并写入错误信息，不再误记为 `empty-response`**：`runExtraction` 用 `extractionResponseText` 先判 `stopReason=error` / 非空 `errorMessage`，命中则记 `request-failed` 并把模型错误信息（截断 200 字）写进 detail；此前这类失败落进 `parseExtractionOutput("")` 被记成 `empty-response`，把真实网关错误吞掉。`empty-response` / `no-json` / `parse-failed` 三态语义与文案不变。
 - **`autoExpireDue` 加使用信号覆盖闸：`usage.log` 覆盖不足 `AUTO_EXPIRE_MIN_SIGNAL_DAYS`=30 天时整体不自动过期（信号不足时「近 90 天未召回」不成立）**：`extensions/src/lifecycle.ts` 新增导出常量 `AUTO_EXPIRE_MIN_SIGNAL_DAYS = 30`，在开关 / tuning 判定之后、候选筛选之前以 `usageDaysAvailable()`（`usage.log` 首行时间戳距今）兜底，返回形态仍为 `{ expired: [], grace: 0, skipped: 0 }`。`usage.log` 自 2026-12-08 才开始记录，冷启动覆盖不足时「近 90 天未召回」不可信；`usage.log` 轮转后 30 天内同样保守暂停。开关 / 宽限期回落 / 文案语义不变。
 
+### Changed
+
+- **召回基准题池维护：7 题 gold 重指到现役后继条目、5 题退役（gold 已随条目治理归档），`benchmarks/baseline.json` 重锚（question_count 70→65）**。
+
 ## [0.3.4] - 2026-12-13
 
 ### Added
