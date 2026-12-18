@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-18
+
 ### Added
 
 - 开屏提示与常驻 widget 文案支持英文（`LANG`/`LC_ALL`/`LC_MESSAGES` 以 `en` 开头时自动英文，可用 `LIVING_MEMORY_LANG=zh|en` 强制；默认中文不变）
