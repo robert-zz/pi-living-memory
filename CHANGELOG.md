@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **自动抽取请求补 `x-opencode-session` 路由头**：`extensions/src/extract.ts` 的 `runExtraction` 直调 `complete()` 时未传 `sessionId`，opencode.ai 网关对缺头请求回 `400 MissingSessionID`（`stopReason=error`、`content=[]`），导致 12-17 起自动抽取全部失败。现在从 `ctx.sessionManager.getSessionId()` 取会话 id 经 `extractionCallOptions` 传入（缺省回落进程级随机 id），主会话与测试 harness 都能正常路由。
+- **模型调用失败记为 `request-failed` 并写入错误信息，不再误记为 `empty-response`**：`runExtraction` 用 `extractionResponseText` 先判 `stopReason=error` / 非空 `errorMessage`，命中则记 `request-failed` 并把模型错误信息（截断 200 字）写进 detail；此前这类失败落进 `parseExtractionOutput("")` 被记成 `empty-response`，把真实网关错误吞掉。`empty-response` / `no-json` / `parse-failed` 三态语义与文案不变。
+
 ## [0.3.4] - 2026-12-13
 
 ### Added

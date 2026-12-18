@@ -74,6 +74,7 @@ export const CASES: Meta[] = [
   { id: "extract-parse-array", title: "抽取解析：[] 与数组 ok:true", seed: "empty" },
   { id: "extract-parse-no-json", title: "抽取解析：找不到数组 → no-json", seed: "empty" },
   { id: "extract-parse-bad-json", title: "抽取解析：坏 JSON → parse-failed", seed: "empty" },
+  { id: "extract-response-error", title: "抽取回包：模型调用失败 → request-failed，正常空回包 → empty-response，调用选项带 sessionId", seed: "empty" },
   { id: "extract-normalize-nonarray", title: "抽取归一：非数组/非对象空转", seed: "empty" },
   { id: "extract-normalize-cap", title: "抽取归一：配额最多 3 条", seed: "empty" },
   { id: "extract-normalize-invalid", title: "抽取归一：非法 kind / 空 subject / 空 body", seed: "empty" },
@@ -1514,6 +1515,31 @@ async function body(id: string, home: string) {
       const a = parseExtractionOutput('[{"kind":"preference",}]');
       ok("尾逗号坏 JSON → code=parse-failed", !a.ok && a.code === "parse-failed", JSON.stringify(a));
       ok("parse-failed 的 detail = 「JSON 解析失败：」+ 片段（reason 由壳补）", !a.ok && a.detail === 'JSON 解析失败：[{"kind":"preference",}]', !a.ok ? a.detail : "");
+      return;
+    }
+    case "extract-response-error": {
+      const { extractionResponseText, extractionCallOptions } = await import("./under-test/src/extract.ts");
+      const err = extractionResponseText({ stopReason: "error", errorMessage: "400 MissingSessionID", content: [] });
+      ok("stopReason=error → ok:false code=request-failed", !err.ok && err.code === "request-failed", JSON.stringify(err));
+      ok("request-failed 的 detail 含 errorMessage（MissingSessionID）", !err.ok && err.detail.includes("MissingSessionID"), !err.ok ? err.detail : "");
+      const errOnly = extractionResponseText({ stopReason: "error", content: [] });
+      ok("只给 stopReason=error 无 errorMessage → request-failed，detail 回落 stopReason", !errOnly.ok && errOnly.code === "request-failed" && errOnly.detail === "error", JSON.stringify(errOnly));
+      const errMsgOnly = extractionResponseText({ stopReason: "stop", errorMessage: "boom", content: [{ type: "text", text: "[]" }] });
+      ok("非空 errorMessage 即使有 text 块也判 request-failed", !errMsgOnly.ok && errMsgOnly.code === "request-failed" && errMsgOnly.detail === "boom", JSON.stringify(errMsgOnly));
+      const longErr = extractionResponseText({ stopReason: "error", errorMessage: "x".repeat(500), content: [] });
+      ok("request-failed 的 detail 截断到 200 字", !longErr.ok && longErr.detail.length === 200, !longErr.ok ? String(longErr.detail.length) : "");
+      const empty = extractionResponseText({ stopReason: "stop", content: [{ type: "thinking", text: "" }] });
+      ok("正常回包只有 thinking 块 → ok:false code=empty-response", !empty.ok && empty.code === "empty-response" && empty.detail === "", JSON.stringify(empty));
+      const good = extractionResponseText({ stopReason: "stop", content: [{ type: "thinking" }, { type: "text", text: '[{"a":1}]' }] });
+      ok("正常回包有 text 块 → ok:true 且 text 可 parse 成数组", good.ok && Array.isArray(JSON.parse(good.text)), JSON.stringify(good));
+      const o1 = extractionCallOptions("k");
+      const o2 = extractionCallOptions("k");
+      ok("extractionCallOptions 无 sessionId → 回落非空随机 id 且两次调用相同", typeof o1.sessionId === "string" && o1.sessionId.length > 0 && o1.sessionId === o2.sessionId, JSON.stringify(o1));
+      ok("extractionCallOptions 保持 apiKey 与 reasoningEffort=low", o1.apiKey === "k" && o1.reasoningEffort === "low", JSON.stringify(o1));
+      const o3 = extractionCallOptions("k", "");
+      ok("空串 sessionId 也回落随机 id（空串等于没传）", o3.sessionId === o1.sessionId, JSON.stringify(o3));
+      const o4 = extractionCallOptions("k", "sess-123");
+      ok("给定 sessionId 原样透传（sess-123）", o4.sessionId === "sess-123", JSON.stringify(o4));
       return;
     }
     case "extract-normalize-nonarray": {

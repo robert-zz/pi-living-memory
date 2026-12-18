@@ -6,6 +6,7 @@
  * widget 刷新依赖 pi ctx，由壳通过 setUiRefresh 注入（否则 extract → 壳成环）。
  */
 import { complete } from "@earendil-works/pi-ai/compat";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 
 import { clock, logger, refreshConfig } from "./config";
@@ -21,6 +22,8 @@ import { textOf } from "./text";
 const EXTRACT_FAIL_KEEP = 50;
 /** 被闸台账保留条数：只留最近 200 条，旧记录滚掉 */
 const EXTRACT_GATE_KEEP = 200;
+/** 抽取请求的会话 id 兜底：opencode.ai 网关要求每个请求带 x-opencode-session 路由头（空串等于没传），ctx 无 sessionManager 时用它 */
+const FALLBACK_SESSION_ID = randomUUID();
 
 interface ExtractFailure {
   ts: string;
@@ -106,7 +109,7 @@ export function extractHealthText(): string {
   return [
     `extract：近 7 天失败 ${week.length} 次${counts ? `（${counts}）` : ""}，共记录 ${fails.length} 条（上限 ${EXTRACT_FAIL_KEEP}）`,
     ok ? `最近一次成功/跳过 ${ok}` : "还没有成功记录",
-    "失败原因分类：request-failed=模型调用抛错 / empty-response=模型没回内容 / no-json=回包里找不到 JSON 数组 / parse-failed=JSON 解析失败 / manifest-invalid=候选字段未通过写入校验",
+    "失败原因分类：request-failed=模型调用失败（含 400 网关错误）/ empty-response=模型正常回包但无文本 / no-json=回包里找不到 JSON 数组 / parse-failed=JSON 解析失败 / manifest-invalid=候选字段未通过写入校验",
     ...last,
     gateHealthText(),
   ].join("\n");
@@ -470,6 +473,41 @@ export function decideExtractionBatch(
   }));
 }
 
+/** 抽取请求的模型调用选项：opencode.ai 网关把 sessionId 翻成 x-opencode-session 路由头，空串等于没传，缺省回落进程级随机 id */
+export function extractionCallOptions(
+  apiKey: string,
+  sessionId?: string,
+): { apiKey: string; reasoningEffort: "low"; sessionId: string } {
+  return { apiKey, reasoningEffort: "low", sessionId: sessionId || FALLBACK_SESSION_ID };
+}
+
+/** 模型回包的最小字段（AssistantMessage 的窄视图）：stopReason=error 时 content 为空，错误信息在 errorMessage 里 */
+type RawExtractionResponse = { stopReason?: string; errorMessage?: string; content?: Array<{ type?: string; text?: string }> };
+
+/** 取响应文本的结果：request-failed=模型调用失败（含网关 400），empty-response=正常回包但无 text 块 */
+export type ExtractionResponse =
+  | { ok: true; text: string }
+  | { ok: false; code: "request-failed" | "empty-response"; detail: string };
+
+/**
+ * 纯函数：先把「模型调用失败」与「模型没回文本」分开——stopReason=error 或非空 errorMessage 是调用失败
+ * （如 opencode.ai 网关 400 MissingSessionID），detail 带截断后的错误信息；否则拼 text 块，空则 empty-response。
+ */
+export function extractionResponseText(response: unknown): ExtractionResponse {
+  const raw = (response ?? {}) as RawExtractionResponse;
+  const stopReason = raw.stopReason;
+  const errMsg = raw.errorMessage ?? "";
+  if (stopReason === "error" || errMsg) {
+    return { ok: false, code: "request-failed", detail: String(errMsg || stopReason).slice(0, 200) };
+  }
+  const text = (raw.content ?? [])
+    .filter((b) => b?.type === "text")
+    .map((b) => b?.text ?? "")
+    .join("\n")
+    .trim();
+  return text ? { ok: true, text } : { ok: false, code: "empty-response", detail: "" };
+}
+
 let extractionInFlight = false;
 let pendingExtraction: Promise<void> | null = null;
 let lastRunMessages: any[] | null = null;
@@ -507,19 +545,23 @@ async function runExtraction(text: string, userText: string, ctx: any, reason: s
       .active.slice(0, 20)
       .map((e) => `- ${e.meta.kind}/${e.meta.subject}: ${e.body.replace(/\n/g, " ").slice(0, 60)}`)
       .join("\n");
+    const sessionId =
+      typeof ctx?.sessionManager?.getSessionId === "function" ? ctx.sessionManager.getSessionId() : undefined;
     const response = await complete(
       model,
       {
         systemPrompt: extractionSystemPrompt(existing),
         messages: [{ role: "user", content: [{ type: "text", text }], timestamp: clock.now() }],
       },
-      { apiKey, reasoningEffort: "low" },
+      extractionCallOptions(apiKey, sessionId),
     );
-    const out = ((response as any).content ?? [])
-      .filter((b: any) => b?.type === "text")
-      .map((b: any) => b.text)
-      .join("\n")
-      .trim();
+    const resp = extractionResponseText(response);
+    if (!resp.ok && resp.code === "request-failed") {
+      // 模型调用失败（如网关 400 MissingSessionID）不再落到 parseExtractionOutput 误记为 empty-response
+      noteExtractFailure("request-failed", `model=${model.id} 调用失败：${resp.detail}（${reason}）`);
+      return;
+    }
+    const out = resp.ok ? resp.text : "";
     logger.debug(`extraction raw out: ${JSON.stringify(out).slice(0, 300)}`);
     const parsed = parseExtractionOutput(out);
     if (!parsed.ok) {

@@ -148,7 +148,7 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 |---|---|
 | 工具重名、行为像两个版本 | `~/.pi/agent/extensions/living-memory.ts` 和包同时加载了 —— 删开发副本，只留一处 |
 | 开屏提示「发现大写孪生文件」 | 旧实例把 `SUMMARY.md` 写回来了：`/reload` 后人工合并（`healLegacyNames()` 会自动改名，但内容是分叉的） |
-| `source=extract` 一直有失败 | 看 reason：`request-failed` 多为限流/无 key；`no-json`/`parse-failed` 看 detail 里的原文片段 |
+| `source=extract` 一直有失败 | 看 reason：`request-failed` 看 detail 里的模型错误信息（限流 / 无 key / 网关 400 如 `MissingSessionID`）；`empty-response` 是模型回包无文本；`no-json`/`parse-failed` 看 detail 里的原文片段 |
 | 索引看起来旧了 | 不用管，戳（`mtime+size`）一变自动重建；也可直接删 `index.json` |
 | 想导出/迁移 | 备份 `~/.pi/agent/memory/` 即可；三个 `*.json` 索引不必带 |
 

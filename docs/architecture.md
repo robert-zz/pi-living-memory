@@ -224,11 +224,13 @@ flowchart TD
   C -->|否| D[conversationText 拼正文]
   D --> E{有 apiKey 与模型?}
   E -->|否| Z2[记 activity.log：skipped]
-  E -->|是| F[complete：抽取提示词<br/>准入五类 / 禁入清单 / 最多 3 条]
-  F --> G{20s 超时?}
+  E -->|是| F[complete：抽取提示词<br/>准入五类 / 禁入清单 / 最多 3 条<br/>带 x-opencode-session 路由头]
+  F --> R{stopReason=error<br/>或 errorMessage?}
+  R -->|是| XFR[extract-failures.jsonl<br/>request-failed + 模型错误信息]
+  R -->|否| G{20s 超时?}
   G -->|超时| Z3[放弃本次]
   G -->|正常| H{解析 JSON 数组}
-  H -->|no-json / parse-failed| XF[extract-failures.jsonl<br/>留原文片段]
+  H -->|empty-response / no-json / parse-failed| XF[extract-failures.jsonl<br/>empty-response 无文本<br/>no-json / parse-failed 留原文片段]
   H -->|成功| I[normalizeExtractionItems<br/>缺失字段 / 自指 subject 过滤]
   I --> J{applyExtractionGate<br/>引文溯源 + 结构性垃圾}
   J -->|unverified / noise| XG[extract-gates.jsonl<br/>enforce 拦下 · shadow 只记]
@@ -236,6 +238,10 @@ flowchart TD
   K --> L[writeEntry status=inference]
   L --> M[activity.log: auto-extract created]
 ```
+
+请求带 `x-opencode-session` 路由头（取自 `ctx.sessionManager.getSessionId()`，缺省回落进程级随机 id `FALLBACK_SESSION_ID`），opencode.ai 网关缺这个头会回 `400 MissingSessionID`。
+
+模型调用失败（`stopReason=error` 或非空 `errorMessage`，如 `400 MissingSessionID`）记为 `request-failed` 并把模型错误信息写进台账 detail，不再落到解析阶段误记为 `empty-response`；`empty-response` 只表示模型正常回包但没有 text 块。
 
 `session_before_compact` 会再触发一次同样的流水线——对话将被摘要化之前，先把还没落库的候选捞出来，防压缩丢失。
 
