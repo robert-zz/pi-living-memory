@@ -10,9 +10,7 @@
 
 ### Changed
 
-- **索引标题从 40 字扩到 160 字（`IDX_VERSION` 5→6，旧索引自动重建）**：`extensions/src/stores/entry-store.ts` 的 `titleOf` 取正文第一条非标题行后截到 160 字符，正文首行中段的词也能进 `toks` 参与召回；代价是真库快照重建后 `index.json` 从 188,233 涨到 263,012 字节（+39.7%）。
 - **召回高频词元闸门从 0.05 调到 0.08**：`extensions/src/recall.ts` 的 `RECALL_STOP_DF` 现在过滤 `df/N > 8%` 的中文词元（仍只对 N≥20 生效）。
-- **新增召回覆盖率闸**：`extensions/src/recall.ts` 的 `RECALL_MIN_COVERAGE = 0.5`，命中词元数 / 参与打分词元数 < 0.5 判为空召回（与既有最少命中闸、单 ASCII 例外同时必须满足）。
 - **召回基准题池维护：7 题 gold 重指到现役后继条目、5 题退役（gold 已随条目治理归档），`benchmarks/baseline.json` 重锚（question_count 70→65）**。
 - **召回基准题池再维护：8 题 gold 重指到 supersede 后的现役条目、q048 题面补条目用词（负式对偶），重锚 baseline 见下条**。
 

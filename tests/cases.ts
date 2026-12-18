@@ -46,7 +46,7 @@ export const CASES: Meta[] = [
   { id: "auto-fact", title: "推断：置信度 ≥0.85 自动按事实，低于降为弱参考", seed: "basic" },
   { id: "auto-fact-retro", title: "推断：A 会话启动按已存 confidence 追溯转事实", seed: "basic" },
   { id: "auto-fact-evidence", title: "推断：B 证据 ≥3 天且分 ≥0.8 自动转事实", seed: "basic" },
-  { id: "index-toks", title: "索引：v=6 + toks，旧版索引重建", seed: "basic" },
+  { id: "index-toks", title: "索引：v=5 + toks，旧版索引重建", seed: "basic" },
   { id: "recall-rank", title: "召回：中文模糊说法命中并按 BM25 排序", seed: "basic" },
   { id: "recall-limits", title: "召回：≤3 条 / 每条 subject ≤80 / 整段 ≤300", seed: "basic" },
   { id: "recall-dedup", title: "召回：排除简报已含条目", seed: "basic" },
@@ -60,14 +60,13 @@ export const CASES: Meta[] = [
   { id: "recall-k3", title: "召回：k=3 与默认口径一致", seed: "basic" },
   { id: "recall-k5", title: "召回：k=5 返回完整排序前缀", seed: "basic" },
   { id: "recall-k-over", title: "召回：k 大于候选数时返回全部", seed: "basic" },
-  { id: "recall-coverage", title: "召回：覆盖率闸（命中/参与打分 < 0.5 判空）与 DF 8% 闸", seed: "basic" },
-  { id: "index-title-160", title: "索引：标题扩到 160 字（正文首行中段词可召回）", seed: "basic" },
+  { id: "recall-stop-df-8", title: "召回：DF 8% 闸（df/N≈6% 参与打分、>8% 被滤）", seed: "basic" },
   { id: "auto-renew-alive", title: "续期：到期条目近 90 天有召回使用则自动续期 30 天", seed: "basic" },
   { id: "recall-usage-log", title: "召回使用：进简报的命中写 usage.log，当天不重复", seed: "basic" },
   { id: "due-suggestions", title: "到期建议：renew / expire / 需人工三类理由与汇总分档", seed: "basic" },
   { id: "due-suggest-cold-start", title: "到期建议：usage 信号不足 7 天时一律需人工确认", seed: "basic" },
   { id: "due-empty-soon", title: "到期建议：空手时提示 7 日内到期的条数", seed: "basic" },
-  { id: "index-v5-source", title: "索引：v=4 旧索引强制重建为 v=6 且透出 source", seed: "basic" },
+  { id: "index-v5-source", title: "索引：v=4 旧索引强制重建为 v=5 且透出 source", seed: "basic" },
   { id: "miss-log", title: "零命中：写 miss.log / 命中不写 / 开关关闭", seed: "basic" },
   { id: "clock-freeze", title: "时钟：冻结时钟决定到期分档（策略走注入 Clock）", seed: "basic" },
   { id: "config-inject", title: "配置：setConfig 改简报上限，还原后一致", seed: "bulk" },
@@ -773,7 +772,7 @@ async function body(id: string, home: string) {
       ok("needs-confirm 0.95 不追溯", /status: inference/.test(read1("20260101-000000-rtr4")), "");
       ok("开屏提示含自动按事实", /自动按事实处理/.test(ctx.notes.join(" | ")), ctx.notes.join(" | ").slice(0, 60));
       const idx = JSON.parse(fs.readFileSync(path.join(mem(home), "index.json"), "utf8"));
-      ok("旧格式索引被重建（带 v=6）", idx.v === 6, `v=${idx.v}`);
+      ok("旧格式索引被重建（带 v=5）", idx.v === 5, `v=${idx.v}`);
       ok("重建后索引含 confidence", idx.rows.some((r: any) => r.id === "20260101-000000-rtr1" && r.meta.confidence === "0.9"), "");
       return;
     }
@@ -845,7 +844,7 @@ async function body(id: string, home: string) {
       const q = out(await L.call("living_memory", { source: "entries", query: "测试决策甲" }));
       ok("旧索引仍可检索", q.includes("测试决策甲"), q.split("\n")[0].slice(0, 40));
       const idx = JSON.parse(read(home, "index.json") || "{}");
-      ok("重建后顶层 v=6", idx.v === 6, `v=${idx.v}`);
+      ok("重建后顶层 v=5", idx.v === 5, `v=${idx.v}`);
       ok("旧 v=1 行被替换", !idx.rows.some((r: any) => r.title === "旧索引"), `rows=${idx.rows?.length}`);
       ok("每行都有 toks 数组", idx.rows.every((r: any) => Array.isArray(r.toks)), `rows=${idx.rows?.length}`);
       const row = idx.rows.find((r: any) => r.id === "20260101-000001-a1b2");
@@ -861,35 +860,15 @@ async function body(id: string, home: string) {
       await L.call("living_memory_update", { action: "delete", id: nid });
       const idx3 = JSON.parse(read(home, "index.json") || "{}");
       ok("删除只移除对应行", !idx3.rows.some((r: any) => r.id === nid) && idx3.rows.some((r: any) => r.id === "20260101-000001-a1b2"));
-      // 同 v=6 但缺 toks 的索引也必须重建（否则召回会拿空词元静默失效）
+      // 同 v=5 但缺 toks 的索引也必须重建（否则召回会拿空词元静默失效）
       fs.writeFileSync(
         path.join(dir, "20260101-000003-t0k5.md"),
         "---\nid: 20260101-000003-t0k5\nkind: decision\nstatus: explicit\nsubject: 词元校验\nscope: global\nobtained_at: 2026-01-01T00:00:00.000Z\n---\n词元校验正文。\n",
       );
-      fs.writeFileSync(idxFile, JSON.stringify({ v: 6, stamp: stamp(), rows: idx3.rows.map(({ toks, ...rest }: any) => rest) }));
+      fs.writeFileSync(idxFile, JSON.stringify({ v: 5, stamp: stamp(), rows: idx3.rows.map(({ toks, ...rest }: any) => rest) }));
       const q2 = out(await L.call("living_memory", { source: "entries", query: "词元校验" }));
       const idx4 = JSON.parse(read(home, "index.json") || "{}");
-      ok("v=6 但缺 toks 也重建", q2.includes("词元校验") && idx4.rows.some((r: any) => r.id === "20260101-000003-t0k5" && Array.isArray(r.toks)), `rows=${idx4.rows?.length}`);
-      return;
-    }
-    case "index-title-160": {
-      // 正文首行 104 字：中段「蓝鲸计划」在旧 40 字截断之外，索引 title 扩到 160 后才能进 toks 被召回
-      const filler = "甲乙丙丁戊己庚辛壬癸".repeat(5);
-      const longLine = `${filler}蓝鲸计划${filler}`;
-      const A = "20251231-999301-tt01";
-      addGlobal(home, { id: A, subject: "普通条目", body: longLine });
-      const B = "20251231-999302-tt02";
-      addGlobal(home, { id: B, subject: "截断条目", body: `${"甲乙丙丁戊己庚辛壬癸".repeat(20)}末尾标记` });
-      const L = await load(home, AUTO_OFF);
-      const { entryStore } = await import("./under-test/src/stores/entry-store.ts");
-      const { rankRecall } = await import("./under-test/src/recall.ts");
-      const rows = entryStore.list();
-      const row = rows.find((r: any) => r.id === A);
-      const rowB = rows.find((r: any) => r.id === B);
-      ok("正文首行 100+ 字 → 索引 title 长于 40 且保留中段词", (row?.title?.length ?? 0) > 40 && (row?.title ?? "").includes("蓝鲸计划"), `len=${row?.title?.length ?? 0}`);
-      ok("索引 title 上限 160 字符", (rowB?.title?.length ?? 0) === 160, `len=${rowB?.title?.length ?? 0}`);
-      const hits = rankRecall("蓝鲸计划", rows, undefined, 5);
-      ok("正文首行中段的词可经索引 title 被召回", hits.some((h: any) => h.id === A), hits.map((h: any) => h.id).join(","));
+      ok("v=5 但缺 toks 也重建", q2.includes("词元校验") && idx4.rows.some((r: any) => r.id === "20260101-000003-t0k5" && Array.isArray(r.toks)), `rows=${idx4.rows?.length}`);
       return;
     }
     case "recall-rank": {
@@ -1088,27 +1067,24 @@ async function body(id: string, home: string) {
       ok("超量 k 不改变前 5 顺序", JSON.stringify(full.slice(0, 5).map((h: any) => h.id)) === JSON.stringify(five.map((h: any) => h.id)), `${full.length}/${five.length} 条`);
       return;
     }
-    case "recall-coverage": {
+    case "recall-stop-df-8": {
       const { rankRecall } = await import("./under-test/src/recall.ts");
       const { tokensOf } = await import("./under-test/src/text.ts");
       const row = (id: string, subject: string) => ({ id, meta: { id, status: "explicit", subject }, title: subject, toks: tokensOf(`${subject} ${subject}`) });
       const corpus: any[] = [];
-      for (let i = 0; i < 2; i++) corpus.push(row(`20251231-999001-cv0${i}`, `桥接 填充${i}`));
-      corpus.push(row("20251231-999003-cv03", "桥接 专名")); // 桥接 df=3/50=6%，专名 df=2/50=4%
-      for (let i = 0; i < 5; i++) corpus.push(row(`20251231-99901${i}-cv1${i}`, `常用 填充${i}`));
-      corpus.push(row("20251231-999020-cv20", "常用 专名")); // 常用 df=6/50=12% > 8%
-      corpus.push(row("20251231-999021-cv21", "specialword 填充"));
-      while (corpus.length < 50) corpus.push(row(`20251231-99903${String(corpus.length).padStart(2, "0")}-cvf${corpus.length}`, `填充条目${corpus.length}`));
+      // 桥接 df=3/50=6%（<8% 参与打分）、常用 df=6/50=12%（>8% 被滤）、specialword df=1/50=2%（ASCII 专名）
+      for (let i = 0; i < 2; i++) corpus.push(row(`20251231-999001-df0${i}`, `桥接 填充${i}`));
+      corpus.push(row("20251231-999003-df03", "桥接 专名"));
+      for (let i = 0; i < 5; i++) corpus.push(row(`20251231-99901${i}-df1${i}`, `常用 填充${i}`));
+      corpus.push(row("20251231-999020-df20", "常用 专名"));
+      corpus.push(row("20251231-999021-df21", "specialword 填充"));
+      while (corpus.length < 50) corpus.push(row(`20251231-99903${String(corpus.length).padStart(2, "0")}-dff${corpus.length}`, `填充条目${corpus.length}`));
       const ids = (q: string) => rankRecall(q, corpus, undefined, 20).map((h: any) => h.id);
       const hitA = ids("桥接 常用 专名 孤立");
-      ok("df/N=6% 的中文词元参与打分（桥接命中目标）", hitA.includes("20251231-999003-cv03"), hitA.join(","));
-      ok("df/N>8% 的高频词元被滤（常用不计命中，只靠它的条目不召回）", !hitA.includes("20251231-999020-cv20"), hitA.join(","));
+      ok("df/N=6% 的中文词元参与打分（桥接命中目标）", hitA.includes("20251231-999003-df03"), hitA.join(","));
+      ok("df/N=12%>8% 的高频词元被滤（只靠常用的条目不召回）", !hitA.includes("20251231-999020-df20"), hitA.join(","));
       const single = ids("甲一 乙二 丙三 specialword");
-      ok("长问句只命中 1 个 ASCII 专名（覆盖率 1/4 < 0.5）判空", single.length === 0, single.join(","));
-      const half = ids("桥接 专名 孤立 误区");
-      ok("覆盖率 2/4 = 0.5 仍放行", half.includes("20251231-999003-cv03"), half.join(","));
-      const low = ids("桥接 专名 孤立 误区 空白");
-      ok("覆盖率 2/5 = 0.4 < 0.5 判空（最少命中闸已过）", low.length === 0, low.join(","));
+      ok("长问句只命中 1 个 ASCII 专名（idf≥3.5）仍放行", single.includes("20251231-999021-df21"), single.join(","));
       return;
     }
     case "auto-renew-alive": {
@@ -1183,7 +1159,7 @@ async function body(id: string, home: string) {
       const txt = searchEntries("索引透出引文来源", {});
       const idx = JSON.parse(read(home, "index.json") || "{}");
       const row = idx.rows.find((r: any) => r.id === A);
-      ok("v=4 旧索引被重建为 v=6", idx.v === 6, `v=${idx.v}`);
+      ok("v=4 旧索引被重建为 v=5", idx.v === 5, `v=${idx.v}`);
       ok("重建后索引行透出 source", String(row?.meta?.source ?? "").includes("引文「"), String(row?.meta?.source ?? "").slice(0, 60));
       ok("旧索引行被真实条目替换", txt.includes("索引透出引文来源") && !idx.rows.some((r: any) => r.title === "旧索引行"), txt.split("\n")[0].slice(0, 60));
       return;

@@ -38,7 +38,7 @@ export const PROFILE_BRIEF_FLAG = path.join(STORE, "profile-brief.on");
 /** 自动治理（autopilot）日闸戳：内容 = 上次跑自动治理的本地日，每个本地日只跑一次 */
 export const AUTOPILOT_STAMP = path.join(STORE, "autopilot-day");
 /** 派生索引（index.json / todo-index.json / summary-index.json）的格式版本：字段或语义变化时递增；stamp 相同不代表格式相同，旧索引一律重建 */
-export const IDX_VERSION = 6;
+export const IDX_VERSION = 5;
 
 export function ensureDirs() {
   fs.mkdirSync(ENTRIES_DIR, { recursive: true });

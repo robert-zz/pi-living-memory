@@ -17,8 +17,6 @@ const RECALL_ASCII = /^[a-z0-9]+$/;
 const RECALL_STOP_MIN_DOCS = 20;
 /** 单命中例外：只命中 1 个 ASCII 整词且 idf ≥ 3.5（staging/tauri 这类专名）才放行 */
 const RECALL_SINGLE_IDF = 3.5;
-/** 覆盖率闸：命中词元数 / 参与打分词元数 < 0.5 判为空召回（查询里一半以上参与打分的词元都没命中，宁缺勿滥） */
-const RECALL_MIN_COVERAGE = 0.5;
 
 /**
  * 召回第一阶段：只在索引行（meta.subject/title/toks）上算 BM25，绝不读 entries 正文。
@@ -93,9 +91,7 @@ export function rankRecall(
       return { id: d.row.id, subject: d.row.meta.subject ?? "", title: d.row.title ?? "", score, hits, maxIdf, subHit, singleAscii };
     })
     // 最少命中：2 个不同词元；或 1 个 ASCII 专名且 idf ≥ 3.5（中文单命中一律不放行）
-    .filter((x) => x.score > 0 && (x.hits >= 2 || (x.hits === 1 && x.singleAscii && x.maxIdf >= RECALL_SINGLE_IDF)))
-    // 覆盖率闸：与最少命中闸同时必须满足；单 ASCII 例外因此只在 active.length <= 2 时还能生效
-    .filter((x) => x.hits / active.length >= RECALL_MIN_COVERAGE);
+    .filter((x) => x.score > 0 && (x.hits >= 2 || (x.hits === 1 && x.singleAscii && x.maxIdf >= RECALL_SINGLE_IDF)));
   scored.sort((a, b2) => b2.score - a.score || Number(b2.subHit) - Number(a.subHit) || (a.id < b2.id ? 1 : -1));
   // 返回条数：默认 3（向后兼容）；<=0 返回空；非有限值回落到默认 3；大于候选数时自然截断
   const topK = Number.isFinite(k) ? Math.max(0, Math.floor(k)) : 3;
