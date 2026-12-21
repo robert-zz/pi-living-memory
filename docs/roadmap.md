@@ -63,11 +63,7 @@ flowchart LR
 
 - **`backup` 动作（已完成）**：`living_memory_update action=backup keep=5`（`keep` 1–20，默认 5），把整个 `memory/` 打成 `tar.gz` 放 `~/.pi/agent/memory-backups/`；轮转由纯函数 `selectBackupRotation(names, keep)` 决定，只清理同前缀 `memory-*.tar.gz` 的第 `keep` 份之后旧备份；
 - **开屏备份提醒（已完成）**：最近一次合法备份 ≥7 天时，`session_start` 提示「上次备份 N 天前」；按 `mtime` 计算（文件名时间戳是本地墙钟），非法文件名不参与，不自动触发备份；
-- **导入/合并**：`living_memory_update action=import file=...`，按 `id` 去重，`superseded` 链按 `obtained_at` 取最新，冲突写 `lint` 待人工裁决；
-- **`LIVING_MEMORY_STORE`**：数据目录可配，支持多库隔离、迁移和测试。先统一路径访问并保留现有文件存储实现；**不提前抽象 SQLite/Postgres 多后端**，纯文本仍是事实源。它是可移植性能力，**不再是 npm 发布前置条件**；
 - **`profile.md` 半自动草稿**：只生成「候选结论 + 证据 id」到 `profile-draft.md`，绝不直接改写 profile.md。
-
-- **只读 Markdown 导出**：`living_memory_update action=export file=...` 输出 `AGENTS.md` / `CLAUDE.md` 可读的简报或 `MEMORY.md` 风格归档；必须显式选择范围，默认排除 expired / superseded / recovery，不自动覆盖项目文件，导出文件不是第二事实源；
 - **可选 `harness` 来源字段**：新条目默认 `pi`，仅用于审计与将来迁移；不进简报、不参与排序，旧条目不批量回填；不因此开始 Codex / Claude / OpenCode 适配。
 
 ## v0.3 — 抽取硬闸（已发布 2026-11-26）
@@ -119,6 +115,22 @@ event_at: 2026-11-10      # 事件实际发生时间
 ### 3. 时间类基准（未交付，依赖第 1 项）
 
 在召回问题集中加入“现在 / 以前 / 首次提到 / 已经完成 / 计划但未做”等题目，验证时间字段确实改善答案，而不是只增加元数据。
+
+### 4. 情景记忆（会话转录归档与按需检索）（设计见 docs/design/episodic-memory.md）
+
+- 目标：会话转录按**只读副本**归档到 `<STORE>/episodes/YYYY/MM/<sessionId>.jsonl.gz`（每行 `{ts, role, text}`，单会话文件 2 MB 轮转），保留期到期自动物理删除；新增 `living_memory source=episodes query=… days=? limit=?` 按需 BM25 检索会话原文，回答「上次那个报错怎么修的 / 当时为什么选 X / 之前试过什么」这类条目里没有的过程证据。
+- 边界：转录不是事实源——不进 `entries/`、不参与 `lint`/`todo`/`summary`/`brief`，永不自动转成条目，不能被 `confirm`/`expire`；不进简报、不占注入预算（brief 注入字符不得增加）；零新依赖（Node 内置 `zlib`/`fs`）、零网络、不调模型；不做语义向量、不做图谱、不做自动事实化。
+- 触发/验收：现有条目与文档面答不出「当时过程/原文」类问题；验收要求 `bun tests/run.ts` 全绿、`bun benchmarks/run.ts` 的 brief 注入字符不涨；捕获失败只记 `activity.log` 一行，不影响主流程；`LIVING_MEMORY_EPISODE_DAYS`（默认 90，`0` 关闭捕获与归档）与显式 `action=episode_prune dry_run=true|false days=N`。
+- 设计：[docs/design/episodic-memory.md](design/episodic-memory.md)。
+
+### 5. 存储可配与导入/导出（设计见 docs/design/store-portability.md）
+
+- 目标：`LIVING_MEMORY_STORE` 把库根从硬编码 `~/.pi/agent/memory` 改为可配（所有派生路径、episodes、autopilot-day 与备份目录随 `STORE` 走，`TEST_HOME` 优先于它）；`living_memory_update action=export file=<path> [include_expired=false] [include_superseded=false]` 写单文件 JSONL bundle，`action=import file=<path> [dry_run=true]` 默认先出「新增 N / 跳过既有 M / 冲突 K」计划再写入。
+- `LIVING_MEMORY_STORE`：数据目录可配，支持多库隔离、迁移和测试。先统一路径访问并保留现有文件存储实现；**不提前抽象 SQLite/Postgres 多后端**，纯文本仍是事实源。它是可移植性能力，**不再是 npm 发布前置条件**；备份目录规则：默认库保持 `~/.pi/agent/memory-backups`，自定义库取 `<STORE 父目录>/<STORE 名>-backups`，并可用 `LIVING_MEMORY_BACKUP_DIR` 覆盖。
+- 导入/合并：`living_memory_update action=import file=...`，按 `id` 去重（同 id 同 body 跳过；同 id 不同 body 记冲突写 `lint` 待人工，不覆盖），`superseded` 链按 `obtained_at` 取最新（`superseded_by` 指向本地不存在的 id 时保留悬空并提示），冲突写 `lint` 待人工裁决；默认 `dry_run=true` 只出计划，`dry_run=false` 才写；文档面默认不导（`include_docs=true` 才导），`superseded`/`expired` 归档条目默认不导（`include_archive=true` 才导）。
+- 导出：`action=export file=<path>` 写单文件 JSONL bundle（每行 `{kind:"entry", id, meta, body}`，`include_docs=true` 时附 summary/todo/profile 三行 `{kind:"doc", name, content}`）；**不含**派生索引、日志、usage、episodes、backup；不传 `file` 必报错，文件已存在拒绝覆盖（不提供 `append`）。
+- 只读 Markdown 导出（**后续，不随 v1**）：`living_memory_update action=export file=...` 输出 `AGENTS.md` / `CLAUDE.md` 可读的简报或 `MEMORY.md` 风格归档；必须显式选择范围，默认排除 expired / superseded / recovery，不自动覆盖项目文件，导出文件不是第二事实源；v1 只做 JSONL bundle，`file` 以 `.md` 结尾的 Markdown 导出见后续。
+- 设计：[docs/design/store-portability.md](design/store-portability.md)。
 
 ## v0.4 — 按失败类型选择检索增强
 
