@@ -10,7 +10,7 @@
 
 ```
 ```
-extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线（955 行）
+extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线（1090 行）
   src/config.ts                  Config/Clock/Logger 注入层
   src/text.ts                    纯文本工具（无 IO）
   src/paths.ts                   路径常量 + 文件原语（顶层零 IO）
@@ -29,6 +29,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
   src/ops.ts                     **纯 re-export 兼容层**（12 行）
   src/brief.ts                   简报装配
   src/extract.ts                 自动抽取
+  src/episodes.ts                情景记忆：会话转录 gz 归档 + meta + 保留期清理 + BM25 检索（独立派生索引）
 ```
 
 依赖按层单向：`config → text/paths → manifest → recall/stores → time/scope → lifecycle → evidence/triage → review → documents/search → ops → brief → extract → 壳`。每条 import 边指向更底层，DFS 检测无环。pi 用 jiti 加载扩展，相对 import 不带扩展名即可，**不需要打包步骤**。
@@ -40,7 +41,7 @@ extensions/living-memory.ts      壳：pi 注册、工具 schema、事件接线�
 ```bash
 cd /path/to/pi-living-memory
 # 改 extensions/ 下的代码
-bun tests/run.ts          # 106 用例 / 617 断言，跑在临时 HOME，不碰真库
+bun tests/run.ts          # 112 用例 / 684 断言，跑在临时 HOME，不碰真库
 bun run typecheck         # strict 类型门禁（需先跑 tests 生成 under-test）
 /reload                   # 包路径就是本目录，pi 重新读盘即生效
 git commit -am "..." && git tag v0.x.y
@@ -51,7 +52,7 @@ git commit -am "..." && git tag v0.x.y
 ## 类型门禁
 
 ```bash
-bun tests/run.ts          # 106 用例 / 617 断言；同时把源码复制成 tests/under-test/
+bun tests/run.ts          # 112 用例 / 684 断言；同时把源码复制成 tests/under-test/
 bun run typecheck         # tsc --noEmit（strict）；无输出即通过
 ```
 

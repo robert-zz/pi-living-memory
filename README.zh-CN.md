@@ -2,7 +2,7 @@
 
 [English README](https://github.com/robert-zz/pi-living-memory/blob/main/README.md)
 
-Pi 扩展：**带生命周期的长期记忆**。事实不再是散文段落，而是有 `kind / status / scope / 过期 / 复核 / 证据来源` 的条目；工程实况与待办另有 `summary.md` / `todo.md` 两个文档面；三者各有一份派生索引，让每轮注入的上下文体积与库的规模脱钩。
+Pi 扩展：**带生命周期的长期记忆**。事实不再是散文段落，而是有 `kind / status / scope / 过期 / 复核 / 证据来源` 的条目；工程实况与待办另有 `summary.md` / `todo.md` 两个文档面；三者各有一份派生索引，让每轮注入的上下文体积与库的规模脱钩。另有一条**只读**的会话转录归档（`episodes/`，默认开启、保留 90 天，`LIVING_MEMORY_EPISODE_DAYS=0` 关闭），用 `living_memory source=episodes` 按需检索会话原文片段。
 
 **文档**：[使用说明](https://github.com/robert-zz/pi-living-memory/blob/main/docs/guide.md)（记什么/怎么查/怎么清） · [架构与数据流](https://github.com/robert-zz/pi-living-memory/blob/main/docs/architecture.md)（架构图·时序图·状态机） · [演进路线](https://github.com/robert-zz/pi-living-memory/blob/main/docs/roadmap.md) · [开发与发布](https://github.com/robert-zz/pi-living-memory/tree/main/docs)
 
@@ -12,6 +12,7 @@ Pi 扩展：**带生命周期的长期记忆**。事实不再是散文段落，�
 > 2. **把对话交给模型（默认开）**：每个会话结束（`agent_settled`）时，扩展会把**本轮对话片段**（含你的提问与助手回复的结尾部分）发给**你自己配置的模型 provider** 做一次抽取，用来提出"值得记的事实"。抽取是本地代码调度、走你现有模型通道，**不经过第三方服务**，但确实会把文本发送给该 provider，并按你的 token 计费。不要这个行为：设 `LIVING_MEMORY_EXTRACT=0`。
 > 3. **可能自动"转事实"**（默认开）：抽取给出的候选若 `basis=inference` 且 `confidence ≥ 0.85`，会直接写成 `status=confirmed`（`LIVING_MEMORY_AUTO_FACT` 可调，`1` 关闭）。`relation` 与 `action_impact=needs-confirm` 永不自动转正。
 > 4. **开屏提示与自动续期**：开屏提示是只读播报（"过期 N 条""待办 N 项到期""画像 30 天未归纳"等）加常驻 widget（`长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`），**默认开启**，`LIVING_MEMORY_START_HINTS=0` 同时关闭两者（并清空 widget）；真的动了数据的动作回执（自动清理 / 自动按事实 / 自动过期 / 自动续期 / 自动归档 / recovery 轮转）不是提示，照常通知。开屏提示与常驻 widget 的文案按 `LANG`/`LC_ALL`/`LC_MESSAGES` 自动中英切换（以 `en` 开头用英文，默认中文不变），可用 `LIVING_MEMORY_LANG=zh|en` 强制。另有**自动续期**：到期条目近 90 天有召回使用（≥2 天）时自动续期 30 天并通知（只续期，不 expire、不 confirm）。
+> 5. **归档本地会话转录（默认开）**：`agent_end` / `agent_settled` / `session_shutdown` 把 user/assistant 文本（单条 2000 字符截断）压缩写入 `~/.pi/agent/memory/episodes/YYYY/MM/<sessionId>.jsonl.gz` 与同目录 `meta.json`；文件 `0o600` / 目录 `0o700`，保留 90 天到期物理删除。转录是**只读副本，不是事实源**——不进 `entries/`、不进简报、不进导出 bundle，也不调模型；`LIVING_MEMORY_EPISODE_DAYS=0` 关闭捕获与检索。`living_memory source=episodes query=…` 可按需检索会话原文片段（可引用作证据，但不是已确认事实）。
 >
 > 数据全部是纯文本 markdown + JSON，无数据库、无网络上报；想彻底清空就 `rm -rf ~/.pi/agent/memory`（先备份）。
 
@@ -52,6 +53,8 @@ pi install /path/to/pi-living-memory
 ├── index.json          entries 派生索引（带 v 格式版本；过期/删掉自动重建，不丢数据）
 ├── summary-index.json  summary.md 目录索引
 ├── todo-index.json     todo.md 派生索引
+├── episodes/           会话转录归档（YYYY/MM/<sessionId>.jsonl.gz，只读，默认开，保留 90 天）
+├── episode-index.json  情景记忆派生索引（可删可重建，不是事实源）
 ├── miss.log            零命中日志（最近 200 条，供补库参考）
 ├── extract-failures.jsonl 抽取失败台账（最近 50 条）
 ├── expired/            purge 搬出的失效条目（索引文件 + 正文）
@@ -85,10 +88,11 @@ pi install /path/to/pi-living-memory
 | `routing` | 分流审计：条目 ↔ summary 归属建议（工程实况类内容应迁 summary） |
 | `expired` | 归档区失效条目（只读，带 id 供 `restore` 取回） |
 | `extract` | 抽取器健康：近 7 天失败次数、按原因计数、明细片段、最近一次成功；近 30 天抽取产出 / 已确认 / 已过期 / 被改写（磁盘现算，删除的条目不计） |
+| `episodes` | 会话原文归档只读检索（`query` 必填，可选 `days` / `limit` 默认 5 上限 20）；BM25 走 `episode-index.json`；每行 `YYYY-MM-DD <session 前 8 位> <≤120 字片段>`；**会话原文可被引用作证据，但不是已确认事实，事实结论以 entries/summary 为准**；不写 `miss.log` |
 
 ### `living_memory_update`（治理）
 
-`confirm` · `supersede` · `renew` · `expire`（无 id 时按 `kind/scope/subject_contains` 批量选择，默认 dry_run）· `delete` · `restore` · `todo_done` · `todo_undo` · `todo_add` · `todo_edit` · `todo_delete` · `todo_archive` · `summary_add` · `summary_update` · `summary_archive`（把最老的小节移到归档，默认保留 60）· `purge_expired`（默认 dry_run）· `rotate_recovery` · `profile_rebuild` · `promote_scan`（只读：按复合分排序推断条目，`match` 可当 limit）· `auto_fact`（手动跑 A+B 自动转正并按类返回清单）· `backup`（把整个 `memory/` 打成 `tar.gz` 放到 `~/.pi/agent/memory-backups/`，默认保留 5 份，`keep` 可传 1–20）· `export`（写单文件 JSONL bundle；`file` 必填、拒绝覆盖、父目录不存在不创建；`include_expired` / `include_superseded` / `include_docs` 默认关）· `import`（默认 `dry_run=true` 出计划；按 `id` 去重，同 body 跳过，不同 body 记 `import-conflicts.jsonl` 供 `source=lint` 显示；`include_archive` / `include_docs` 默认关）
+`confirm` · `supersede` · `renew` · `expire`（无 id 时按 `kind/scope/subject_contains` 批量选择，默认 dry_run）· `delete` · `restore` · `todo_done` · `todo_undo` · `todo_add` · `todo_edit` · `todo_delete` · `todo_archive` · `summary_add` · `summary_update` · `summary_archive`（把最老的小节移到归档，默认保留 60）· `purge_expired`（默认 dry_run）· `rotate_recovery` · `profile_rebuild` · `promote_scan`（只读：按复合分排序推断条目，`match` 可当 limit）· `auto_fact`（手动跑 A+B 自动转正并按类返回清单）· `backup`（把整个 `memory/` 打成 `tar.gz` 放到 `~/.pi/agent/memory-backups/`，默认保留 5 份，`keep` 可传 1–20）· `export`（写单文件 JSONL bundle；`file` 必填、拒绝覆盖、父目录不存在不创建；`include_expired` / `include_superseded` / `include_docs` 默认关）· `import`（默认 `dry_run=true` 出计划；按 `id` 去重，同 body 跳过，不同 body 记 `import-conflicts.jsonl` 供 `source=lint` 显示；`include_archive` / `include_docs` 默认关）· `episode_prune`（默认 `dry_run=true` 只列超期会话归档；`dry_run=false` 物理删除整文件并清 `meta.json` 条目与索引 doc；`days` 缺省取 `LIVING_MEMORY_EPISODE_DAYS`）
 
 ### 斜杠命令
 
@@ -171,6 +175,7 @@ pi install /path/to/pi-living-memory
 | `LIVING_MEMORY_MISS_LOG` | 开 | `0` 关掉 `miss.log` 零命中记录 |
 | `LIVING_MEMORY_STORE` | `~/.pi/agent/memory` | 库根；非空时 `path.resolve(值)`，所有派生路径随它走；`TEST_HOME` 存在时优先于它（测试隔离） |
 | `LIVING_MEMORY_BACKUP_DIR` | 见说明 | 备份目录覆盖（非空时 `path.resolve(值)`）；未设时默认库用 `~/.pi/agent/memory-backups`，自定义库用 `<STORE 父目录>/<STORE 名>-backups` |
+| `LIVING_MEMORY_EPISODE_DAYS` | 90 | 会话转录归档保留天数；`0` 关闭捕获与归档检索（检索返回无命中）；空串 / 负数 / 非数字回落 90 |
 
 ## 按问题召回
 
@@ -222,7 +227,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（106 用例 / 617 断言，约 5s）
+bun tests/run.ts            # 全部（112 用例 / 684 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

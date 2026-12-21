@@ -7,18 +7,21 @@
 Durable, auditable long-term memory for a Pi session. Facts are records with lifecycle
 metadata (`kind`, `status`, `scope`, expiry, review); engineering state and todos live in
 two plain-markdown documents; every store keeps a derived index, so the per-turn prompt
-cost stays flat as the library grows.
+cost stays flat as the library grows. A read-only gzipped transcript archive (`episodes/`,
+on by default, 90-day retention, `LIVING_MEMORY_EPISODE_DAYS=0` disables) is searchable on
+demand with `living_memory source=episodes`.
 
 **Install** - `pi install npm:pi-living-memory`, or `git:` / a local path.
 
 **Store** - everything lives in `~/.pi/agent/memory/` (override with `LIVING_MEMORY_STORE`; backups go to `~/.pi/agent/memory-backups/`, or `<STORE parent>/<STORE name>-backups` for a custom store, unless `LIVING_MEMORY_BACKUP_DIR` is set): `entries/`, `todo.md`, `summary.md`,
-`profile.md`, the derived indexes `index.json`, `summary-index.json` and `todo-index.json`,
-plus `activity.log`, `recovery/`, `expired/`, and `archive/` when a qmd snapshot exists.
+`profile.md`, the derived indexes `index.json`, `summary-index.json`, `todo-index.json` and
+`episode-index.json`, plus the read-only transcript archive `episodes/`, `activity.log`,
+`recovery/`, `expired/`, and `archive/` when a qmd snapshot exists.
 
 **Tools** - `remember` writes; `living_memory` reads (`entries`, `todo`, `summary`, `archive`,
-`extract`); `living_memory_update` governs (`confirm`, `supersede`, `expire`, `restore`,
+`extract`, `episodes`); `living_memory_update` governs (`confirm`, `supersede`, `expire`, `restore`,
 `todo_*`, `summary_*`, `purge_expired`, `promote_scan`, `style_scan`, `auto_fact`,
-`profile_rebuild`, `export`, `import`).
+`profile_rebuild`, `export`, `import`, `episode_prune`).
 
 **Command** - `/memory` for the overview, or `pending`, `todo`, `review`, `profile`, `style`,
 `on` / `off`.
@@ -26,14 +29,15 @@ plus `activity.log`, `recovery/`, `expired/`, and `archive/` when a qmd snapshot
 **Environment** - `LIVING_MEMORY_AUTO_FACT` (0.85: inference becomes fact at or above),
 `LIVING_MEMORY_BRIEF_MAX_CHARS` (2400), `LIVING_MEMORY_EXTRACT`, `LIVING_MEMORY_AUTO_TRIAGE`,
 `LIVING_MEMORY_AUTO_EXPIRE`, `LIVING_MEMORY_AUTO_EXPIRE_DAYS` (30), `LIVING_MEMORY_PROFILE_BRIEF`,
-`LIVING_MEMORY_AUTO_FACT_EVIDENCE`, `LIVING_MEMORY_STORE`, `LIVING_MEMORY_BACKUP_DIR`.
+`LIVING_MEMORY_AUTO_FACT_EVIDENCE`, `LIVING_MEMORY_STORE`, `LIVING_MEMORY_BACKUP_DIR`,
+`LIVING_MEMORY_EPISODE_DAYS` (90; `0` disables transcript capture and archive search).
 
 **Read this before installing** - the extension writes to `~/.pi/agent/memory/` and by default
 sends the tail of each conversation to *your own* model provider for memory extraction
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 106 cases, 617 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 112 cases, 684 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -45,6 +49,7 @@ as `peerDependencies` and never bundled; a physical copy would bypass Pi's modul
 2. **Sends conversation to the model (on by default)**: at the end of each session (`agent_settled`), the extension sends this turn's conversation slice (your prompts and the tail of assistant replies) to **your own configured model provider** for one extraction pass that proposes facts worth remembering. Scheduling is local code and the call goes through your existing model channel, **no third-party service**, but the text does reach that provider and is billed against your tokens. Set `LIVING_MEMORY_EXTRACT=0` to opt out.
 3. **May auto-promote inference to fact (on by default)**: extracted candidates with `basis=inference` and `confidence >= 0.85` are written as `status=confirmed` (`LIVING_MEMORY_AUTO_FACT` tunes the threshold, `1` disables promotion). `relation` and `action_impact=needs-confirm` are never auto-promoted.
 4. **Session-start hints and persistent widget (on by default)**: read-only broadcasts such as the expired count, todos due, a profile not summarized for 30 days, or the age of the last backup when it is 7+ days old, plus the persistent widget line `长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`. They never touch data; `LIVING_MEMORY_START_HINTS=0` disables both the hints and the widget (and clears the widget). The hint and widget copy switches to English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en` (default Chinese; `LIVING_MEMORY_LANG=zh|en` forces it). Notifications for actions that really changed data (auto-cleanup, auto-promotion, auto-expire, auto-renew, auto-archive, recovery rotation) are separate and always on.
+5. **Archives local session transcripts (on by default)**: at `agent_end` / `agent_settled` / `session_shutdown` the extension writes user/assistant text (single message truncated to 2000 characters) to `~/.pi/agent/memory/episodes/YYYY/MM/<sessionId>.jsonl.gz` plus a per-directory `meta.json`; files are `0o600`, directories `0o700`, kept 90 days and physically deleted when expired. Transcripts are a read-only copy, never a fact source: they do not enter `entries/`, the brief, or export bundles, and no model is called. `LIVING_MEMORY_EPISODE_DAYS=0` disables capture and archive search. `living_memory source=episodes query=...` searches them on demand; results are session excerpts, citable as evidence but not confirmed facts.
 
 All data is plain markdown + JSON: no database, no network reporting. To wipe it completely run `rm -rf ~/.pi/agent/memory` (back it up first).
 
@@ -116,10 +121,11 @@ Write one fact. Admission kinds: `preference` / `constraint` / `commitment` / `r
 | `routing` | routing audit: entry-to-summary placement suggestions (engineering-state content belongs in summary) |
 | `expired` | expired entries in the archive area (read-only, ids let `restore` bring them back) |
 | `extract` | extractor health: failures in the last 7 days, count by reason, detail excerpts, last success; 30-day output / confirmed / expired / superseded counts computed from entry files on disk (deleted entries are not counted) |
+| `episodes` | read-only search over archived session transcripts (`query` required; optional `days` / `limit`, default 5 max 20); BM25 over `episode-index.json`; returns `YYYY-MM-DD <session8> <snippet <=120 chars>`; session text is evidence, not a confirmed fact (facts stay in `entries` / `summary`); never writes `miss.log` |
 
 ### `living_memory_update` (governance)
 
-`confirm` | `supersede` | `renew` | `expire` (without an id it selects a batch by `kind/scope/subject_contains`, `dry_run` by default) | `delete` | `restore` | `todo_done` | `todo_undo` | `todo_add` | `todo_edit` | `todo_delete` | `todo_archive` | `summary_add` | `summary_update` | `summary_archive` (moves the oldest sections to the archive, keeps 60 by default) | `purge_expired` (dry_run by default) | `rotate_recovery` | `profile_rebuild` | `promote_scan` (read-only: ranks inference entries by composite score, `match` works as a limit) | `auto_fact` (manually runs A+B promotion and returns the list per class) | `backup` (tars the whole `memory/` into `~/.pi/agent/memory-backups/`, keeps 5 by default, `keep` accepts 1–20) | `export` (writes a single-file JSONL bundle; `file` required, refuses to overwrite, parent dir must exist; `include_expired` / `include_superseded` / `include_docs` default off) | `import` (defaults to `dry_run=true` and a plan; dedupes by `id`, same body skipped, different body recorded in `import-conflicts.jsonl` for `source=lint`; `include_archive` / `include_docs` default off)
+`confirm` | `supersede` | `renew` | `expire` (without an id it selects a batch by `kind/scope/subject_contains`, `dry_run` by default) | `delete` | `restore` | `todo_done` | `todo_undo` | `todo_add` | `todo_edit` | `todo_delete` | `todo_archive` | `summary_add` | `summary_update` | `summary_archive` (moves the oldest sections to the archive, keeps 60 by default) | `purge_expired` (dry_run by default) | `rotate_recovery` | `profile_rebuild` | `promote_scan` (read-only: ranks inference entries by composite score, `match` works as a limit) | `auto_fact` (manually runs A+B promotion and returns the list per class) | `backup` (tars the whole `memory/` into `~/.pi/agent/memory-backups/`, keeps 5 by default, `keep` accepts 1–20) | `export` (writes a single-file JSONL bundle; `file` required, refuses to overwrite, parent dir must exist; `include_expired` / `include_superseded` / `include_docs` default off) | `import` (defaults to `dry_run=true` and a plan; dedupes by `id`, same body skipped, different body recorded in `import-conflicts.jsonl` for `source=lint`; `include_archive` / `include_docs` default off) | `episode_prune` (defaults to `dry_run=true` and only lists expired transcript archives; `dry_run=false` deletes whole files and cleans `meta.json` + index docs; `days` defaults to `LIVING_MEMORY_EPISODE_DAYS`)
 
 ### Slash commands
 
@@ -213,6 +219,7 @@ The red lines never move: no automatic `confirm`, no automatic handling of `rela
 | `LIVING_MEMORY_MISS_LOG` | on | `0` disables zero-hit logging to `miss.log` |
 | `LIVING_MEMORY_STORE` | `~/.pi/agent/memory` | store root; non-empty value is `path.resolve`d and all derived paths follow it; `TEST_HOME` takes precedence for test isolation |
 | `LIVING_MEMORY_BACKUP_DIR` | see description | backup directory override (non-empty → `path.resolve`); otherwise default store → `~/.pi/agent/memory-backups`, custom store → `<STORE parent>/<STORE name>-backups` |
+| `LIVING_MEMORY_EPISODE_DAYS` | 90 | days session transcript archives (`episodes/`) are kept; `0` disables capture and archive search (search returns no hits); empty, negative or non-numeric values fall back to 90 |
 
 ## Recall by question
 
@@ -272,7 +279,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (106 cases / 617 assertions, about 5s)
+bun tests/run.ts            # all (112 cases / 684 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

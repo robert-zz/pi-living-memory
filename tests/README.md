@@ -4,7 +4,7 @@
 
 ```bash
 cd ~/Projects/pi-extensions/pi-living-memory/tests
-bun run.ts              # 全部 106 个用例 / 617 断言（约 9s）
+bun run.ts              # 全部 112 个用例 / 684 断言（约 9s）
 bun run.ts --only brief # 单条
 bun run.ts --list       # 列出用例
 ```
@@ -26,10 +26,10 @@ bun run.ts --list       # 列出用例
 | `run.ts` | 编排：选例 → 建临时 HOME → 子进程跑 → 汇总断言，退出码 |
 | `setup.ts` | 建临时库、拷扩展、改写 `STORE`、符号链接依赖、生成最小 `pi`/`ctx` 桩 |
 | `harness.ts` | 造数据种子（`basic`/`bulk`/`empty`/`lint`/`bigEntry`/`routing`）与 `load` / `call` / `out` / `read` 小工具 |
-| `cases.ts` | 106 个用例：断言 + 说明 |
+| `cases.ts` | 112 个用例：断言 + 说明 |
 | `under-test/` | 运行时生成的扩展副本与 `node_modules` 软链，随时可删 |
 
-## 覆盖的用例（全量 106 个 / 617 断言；下表是早期核心用例的关键断言，全表见 `bun run.ts --list`）
+## 覆盖的用例（全量 112 个 / 684 断言；下表是早期核心用例的关键断言，全表见 `bun run.ts --list`）
 
 | 用例 | 关键断言 |
 |---|---|
@@ -61,6 +61,12 @@ bun run.ts --list       # 列出用例
 | `lock` | 两进程各写 8 条待办 → 16/16 全在、无重复、原有条目不丢 |
 | `extract-fail` | `source=extract` 汇总 7 天失败、按原因计数、带原文片段与「最近一次成功」；24h 内有失败时开屏提示 |
 | `todo-structured` | `@project`/`#tag`/`due:` 写到行尾；非法日期被拒；`query="@acme"`、`#p0`、`due:overdue|soon|YYYY-MM-DD` 筛选；简报「待办到期」行与页脚计数 |
+| `episodes-capture` | 捕获落盘 `episodes/YYYY/MM/<sessionId>.jsonl.gz`、只留 user/assistant、单条 2000 字截断加 `…`、meta 字段、文件 `0o600`/目录 `0o700`；第二轮增量不重复；>2 MB 轮转 `-2`；`session_shutdown` 兜底；entries/index/文档面/lint/brief 不变 |
+| `episodes-redline` | `LIVING_MEMORY_EXTRACT=0` 仍捕获；`LIVING_MEMORY_EPISODE_DAYS=0` 不写文件、检索「无命中」、`episode_prune` 跳过 |
+| `episodes-search` | `source=episodes` 输出 `YYYY-MM-DD <session8> <片段 ≤120 字>`、空白压缩、无命中、`query` 必填、`limit` 1/2/默认5/上限20、`days` 时间窗、scope 按 cwd basename 过滤、候选 ≤20 文件、单文件解压 ≤64 KB |
+| `episodes-index` | `episode-index.json` 懒建（v=1）；删除 / 损坏 / `v` 不符 / 文件集合变化 / mtime 失配时整表重建 |
+| `episodes-prune` | `episode_prune` 默认 dry_run 只列不删、`days` 覆盖、`dry_run=false` 删整文件 + 清 meta + 清索引 doc + 记 `episode prune n=1`；`session_start` 日闸内自动 prune 且同日只跑一次 |
+| `episodes-write-fail` | episodes 目录只读时捕获失败只多一行 `activity.log`（`episode write failed session=… err=…`），`remember` / `living_memory` 正常 |
 
 ## 加一个用例
 

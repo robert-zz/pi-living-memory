@@ -71,6 +71,8 @@ export interface Config {
   profileAuto: boolean;
   /** LIVING_MEMORY_BRIEF != 0：简报注入开关 */
   briefEnabled: boolean;
+  /** LIVING_MEMORY_EPISODE_DAYS：会话转录归档保留天数（默认 90；0 关闭捕获与归档；负数/NaN 回落 90） */
+  episodeDays: number;
 }
 
 /** 集中读取 LIVING_MEMORY_* ：解析式与原散读点逐一对齐（Number(...) 保留 NaN、三态开关保留原比较） */
@@ -78,6 +80,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const promoteThreshold = Number(env.LIVING_MEMORY_PROMOTE_THRESHOLD ?? 0.8);
   const autoFactScore = env.LIVING_MEMORY_AUTO_FACT_SCORE;
   const autoExpireDaysRaw = Number(env.LIVING_MEMORY_AUTO_EXPIRE_DAYS ?? 30);
+  // 空串必须排除：Number("") === 0 会被误当成「关闭归档」而不是默认 90
+  const episodeDaysRaw = env.LIVING_MEMORY_EPISODE_DAYS;
+  const episodeDaysNum = episodeDaysRaw === undefined || episodeDaysRaw.trim() === "" ? 90 : Number(episodeDaysRaw);
   return {
     autoFactConf: Number(env.LIVING_MEMORY_AUTO_FACT ?? 0.85),
     activityMaxBytes: Number(env.LIVING_MEMORY_ACTIVITY_MAX ?? 1_000_000),
@@ -115,6 +120,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     autoArchive: env.LIVING_MEMORY_AUTO_ARCHIVE === "1",
     profileAuto: env.LIVING_MEMORY_PROFILE_AUTO !== "0",
     briefEnabled: env.LIVING_MEMORY_BRIEF !== "0",
+    episodeDays: Number.isFinite(episodeDaysNum) && episodeDaysNum >= 0 ? Math.floor(episodeDaysNum) : 90,
   };
 }
 

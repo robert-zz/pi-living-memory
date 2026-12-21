@@ -38,6 +38,10 @@ export const ACTIVITY = path.join(STORE, "activity.log");
 export const PAUSE_FLAG = path.join(STORE, "paused");
 export const MISS_FILE = path.join(STORE, "miss.log");
 export const INDEX_FILE = path.join(STORE, "index.json");
+/** 会话转录归档目录（只读副本，不进导入/导出 bundle）；写入时懒创建 0o700 */
+export const EPISODES_DIR = path.join(STORE, "episodes");
+/** 情景记忆派生索引（可删可重建，不是事实源） */
+export const EPISODE_INDEX_FILE = path.join(STORE, "episode-index.json");
 export const EXTRACT_FAIL_FILE = path.join(STORE, "extract-failures.jsonl");
 export const EXTRACT_GATE_FILE = path.join(STORE, "extract-gates.jsonl");
 export const USAGE_FILE = path.join(STORE, "usage.log");

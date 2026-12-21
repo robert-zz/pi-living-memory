@@ -108,6 +108,7 @@ import {
   setUiRefresh,
   settleExtraction,
 } from "./src/extract";
+import { flushEpisodes, noteEpisodeEnd, pruneEpisodes, searchEpisodes } from "./src/episodes";
 
 /** 默认日志出口：activity 写 activity.log（含轮转），debug 仅在 LIVING_MEMORY_DEBUG=1 时落盘，warn 静默。 */
 setLogger({
@@ -324,13 +325,14 @@ export default function (pi: ExtensionAPI) {
     promptSnippet: "living_memory: 查询/列出带生命周期的长期记忆条目",
     promptGuidelines: [
       "Before remembering or correcting, use living_memory to check existing entries; answer『你记得我什么』with actual entries shown by living_memory, not a verbal summary.",
+      "episodes 是会话原文，可被引用作证据，但不是已确认事实；事实结论以 entries/summary 为准。",
     ],
     parameters: Type.Object({
       source: Type.Optional(
-        StringEnum(["entries", "todo", "summary", "summary-archive", "all", "archive", "lint", "routing", "expired", "extract"], { description: "检索面：entries=记忆条目（默认）；todo=todo.md 待办；summary=summary.md 活动工程实况；summary-archive=已归档的旧工程小节；all=前三者都查；archive=qmd 只读快照检索（原 daily/MEMORY/SCRATCHPAD 细节，需 query）；lint=冲突/重复自检；routing=分流审计（条目↔summary 归属建议）；expired=归档区失效条目（只读）；extract=抽取器最近的失败次数与原因" }),
+        StringEnum(["entries", "todo", "summary", "summary-archive", "all", "archive", "lint", "routing", "expired", "extract", "episodes"], { description: "检索面：entries=记忆条目（默认）；todo=todo.md 待办；summary=summary.md 活动工程实况；summary-archive=已归档的旧工程小节；all=前三者都查；archive=qmd 只读快照检索（原 daily/MEMORY/SCRATCHPAD 细节，需 query）；lint=冲突/重复自检；routing=分流审计（条目↔summary 归属建议）；expired=归档区失效条目（只读）；extract=抽取器最近的失败次数与原因；episodes=会话原文归档检索（需 query，可引用作证据但不是已确认事实，事实结论以 entries/summary 为准）" }),
       ),
       query: Type.Optional(
-        Type.String({ description: "关键词检索（空格分隔=全部命中）；source=todo/summary 时检索对应文档，source=entries 时按 subject+正文过滤" }),
+        Type.String({ description: "关键词检索（空格分隔=全部命中）；source=todo/summary 时检索对应文档，source=entries 时按 subject+正文过滤，source=episodes 时必填（检索会话原文片段）" }),
       ),
       project: Type.Optional(Type.String({ description: "source=summary 时按项目分节过滤（默认取当前工作目录名）" })),
       scope: Type.Optional(Type.String({ description: "按 scope 精确过滤（如 project:acme）；entries 检索与零命中日志共用" })),
@@ -340,7 +342,8 @@ export default function (pi: ExtensionAPI) {
       text_contains: Type.Optional(Type.String()),
       due: Type.Optional(Type.Boolean({ description: "true=只看活动且今天已到期/待复核" })),
       list: Type.Optional(Type.Boolean({ description: "true=精简列表（只回 id/kind/status/subject，不返回标题与正文），浏览巡检用" })),
-      limit: Type.Optional(Type.Number()),
+      limit: Type.Optional(Type.Number({ description: "source=episodes 可选：最多返回多少条消息片段，默认 5，上限 20；其它检索面含义见各 source" })),
+      days: Type.Optional(Type.Number({ description: "source=episodes 可选：只查最近 N 天内的会话原文" })),
     }),
     execute: toolExecute(async (_toolCallId: string, p: any, _sig: any, _upd: any, ctx: any) => {
       const src: string = p.source || "entries";
@@ -358,6 +361,23 @@ export default function (pi: ExtensionAPI) {
         return { content: [{ type: "text", text: searchArchive(q, Number(p.limit ?? 5) || 5) }] };
       if (src === "summary-archive")
         return { content: [{ type: "text", text: searchSummaryArchive(q, Number(p.limit ?? 8) || 8) }] };
+      if (src === "episodes") {
+        if (!q) return { content: [{ type: "text", text: "source=episodes 必须带 query（会话原文关键词）。" }] };
+        const days = p.days === undefined ? undefined : Number(p.days);
+        const limit = p.limit === undefined ? undefined : Number(p.limit);
+        return {
+          content: [
+            {
+              type: "text",
+              text: searchEpisodes(q, {
+                cwd: ctx?.cwd,
+                days: Number.isFinite(days) ? days : undefined,
+                limit: Number.isFinite(limit) ? limit : undefined,
+              }),
+            },
+          ],
+        };
+      }
       if (src === "todo" || src === "summary" || src === "all") {
         const parts: string[] = [];
         if (src !== "summary") parts.push(searchTodos(q));
@@ -381,7 +401,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "living_memory_update",
     label: "长期记忆治理",
-    description: "治理长期记忆条目：confirm 确认推断 / supersede 纠正替换（旧条目保留 superseded 链）/ renew 续期 / expire 过期 / delete 删除（来源记入审计日志）/ restore 还原；以及 todo.md 待办：todo_done 勾选 / todo_undo 取消 / todo_add 新增；以及 summary.md 工程实况：summary_add 追加小节（自动建节与编号）/ summary_update 改写小节正文；过期批量清理：purge_expired（默认 dry_run，只列候选）；备份：backup 把整个 memory/ 打成 tar.gz 到 ~/.pi/agent/memory-backups/（keep 默认 5，允许 1–20）；可移植性：export 写单文件 JSONL bundle（file 必填，拒绝覆盖），import 默认 dry_run 出计划、按 id 去重、冲突记台账待 lint 人工裁决。",
+    description: "治理长期记忆条目：confirm 确认推断 / supersede 纠正替换（旧条目保留 superseded 链）/ renew 续期 / expire 过期 / delete 删除（来源记入审计日志）/ restore 还原；以及 todo.md 待办：todo_done 勾选 / todo_undo 取消 / todo_add 新增；以及 summary.md 工程实况：summary_add 追加小节（自动建节与编号）/ summary_update 改写小节正文；过期批量清理：purge_expired（默认 dry_run，只列候选）；备份：backup 把整个 memory/ 打成 tar.gz 到 ~/.pi/agent/memory-backups/（keep 默认 5，允许 1–20）；可移植性：export 写单文件 JSONL bundle（file 必填，拒绝覆盖），import 默认 dry_run 出计划、按 id 去重、冲突记台账待 lint 人工裁决；情景记忆清理：episode_prune 默认 dry_run 只列超期会话归档，dry_run=false 才删文件。",
     promptSnippet: "living_memory_update: 确认/纠正/续期/过期/删除条目；勾选或新增 todo.md 待办",
     promptGuidelines: [
       "When the user corrects a remembered fact, use living_memory_update supersede with the corrected text (never create a coexisting contradictory entry); when the user confirms an inference, use action confirm; when the user says某事已结束/失效, use expire.",
@@ -389,7 +409,7 @@ export default function (pi: ExtensionAPI) {
     ],
     parameters: Type.Object({
       id: Type.Optional(Type.String({ description: "条目 id 或唯一前缀（restore 可传已删除条目的 id）；todo_* 不需要" })),
-      action: StringEnum(["confirm", "supersede", "renew", "expire", "delete", "restore", "todo_done", "todo_undo", "todo_add", "todo_edit", "todo_delete", "todo_archive", "summary_add", "summary_update", "purge_expired", "rotate_recovery", "summary_archive", "profile_rebuild", "promote_scan", "style_scan", "auto_fact", "backup", "export", "import"]),
+      action: StringEnum(["confirm", "supersede", "renew", "expire", "delete", "restore", "todo_done", "todo_undo", "todo_add", "todo_edit", "todo_delete", "todo_archive", "summary_add", "summary_update", "purge_expired", "rotate_recovery", "summary_archive", "profile_rebuild", "promote_scan", "style_scan", "auto_fact", "backup", "export", "import", "episode_prune"]),
       match: Type.Optional(Type.String({ description: "todo_done/todo_undo/todo_edit/todo_delete 必填：待办正文的唯一关键词（大小写不敏感子串）；summary_update 必填：小节标题的唯一关键词" })),
       section: Type.Optional(Type.String({ description: "todo_add 可选：`## ` 小节名关键词；缺省追加到最后一个待办之后" })),
       project: Type.Optional(Type.String({ description: "todo_add 可选：项目标记（写成行尾 @project，可用 source=todo query=@project 筛）；summary_add 可选：`## ` 节名关键词，缺省按当前 cwd 目录名推导" })),
@@ -402,7 +422,8 @@ export default function (pi: ExtensionAPI) {
       title: Type.Optional(Type.String({ description: "summary_add 必填：小节标题（正文写在 body 里）" })),
       body: Type.Optional(Type.String({ description: "summary_add/summary_update 必填：小节正文，按 `- ` 条目写入，不要带标题行" })),
       older_than_days: Type.Optional(Type.Number({ description: "purge_expired 可选：只清理距今 ≥ 该天数的 expired/superseded 条目，默认 30" })),
-      dry_run: Type.Optional(Type.Boolean({ description: "purge_expired 可选：默认 true 只列候选；传 false 才真正移动文件" })),
+      days: Type.Optional(Type.Number({ description: "episode_prune 可选：保留天数，缺省取 LIVING_MEMORY_EPISODE_DAYS（默认 90）" })),
+      dry_run: Type.Optional(Type.Boolean({ description: "purge_expired / episode_prune / import 等可选：默认 true 只列候选/出计划；传 false 才真正移动或删除文件" })),
       scope: Type.Optional(Type.String({ description: "批量 expire 可选：按 scope 精确选择（如 project:acme）" })),
       subject_contains: Type.Optional(Type.String({ description: "批量 expire 可选：subject 包含该子串（如「记忆」）" })),
       kind: Type.Optional(StringEnum(KINDS, { description: "批量 expire 可选：按类别选择" })),
@@ -447,6 +468,18 @@ export default function (pi: ExtensionAPI) {
         else if (!p.match) sm = "summary_update 必须带 match（小节标题的唯一关键词）。";
         else sm = lockedSummaryUpdate(p.match, p.body ?? "");
         return { content: [{ type: "text", text: sm }] };
+      }
+      if (p.action === "episode_prune") {
+        const cfgNow = refreshConfig();
+        const days = p.days === undefined ? cfgNow.episodeDays : Number(p.days);
+        return {
+          content: [
+            {
+              type: "text",
+              text: pruneEpisodes(Number.isFinite(days) ? days : cfgNow.episodeDays, p.dry_run !== false),
+            },
+          ],
+        };
       }
       if (isPaused() && !["delete", "restore"].includes(p.action))
         return { content: [{ type: "text", text: "living memory 已被 /memory off 暂停——治理写操作不可用（delete 除外）。" }] };
@@ -943,6 +976,15 @@ function refreshProfile(dry = true): string {
         } catch {
           /* 续期失败不吞掉后面的开屏提示 */
         }
+        // 情景记忆保留期清理：episodeDays=0（归档关闭）时跳过，旧文件留给人显式 episode_prune
+        const episodeDays = refreshConfig().episodeDays;
+        if (episodeDays > 0) {
+          try {
+            pruneEpisodes(episodeDays, false);
+          } catch {
+            /* 清理失败不吞掉后面的开屏提示 */
+          }
+        }
         markAutopilotToday();
         // 有过期或续期就让常驻 widget 的数字立刻跟上（其余情况交给末尾那次 refreshWidget）
         if (expiredNow.length || renewedNow.length) refreshWidget(ctx);
@@ -1015,10 +1057,12 @@ function refreshProfile(dry = true): string {
   pi.on("agent_end", async (event: any) => {
     logger.debug(`agent_end: ${(event?.messages ?? []).length} msgs`);
     noteAgentEnd(event?.messages ?? null);
+    noteEpisodeEnd(event?.messages ?? null);
   });
 
   pi.on("agent_settled", async (event: any, ctx: any) => {
     settleExtraction(Boolean(event?.aborted), ctx);
+    flushEpisodes(ctx, { final: false });
   });
 
   // Phase 3：压缩前兜底抽取——对话即将被摘要化，先把候选落库（防压缩丢失）
@@ -1036,7 +1080,8 @@ function refreshProfile(dry = true): string {
   });
 
   // Phase 3：headless/--print 会话 settle 后立即退出，等在途抽完再走（内部有超时兜底）
-  pi.on("session_shutdown", async () => {
+  pi.on("session_shutdown", async (_event: any, ctx: any) => {
+    flushEpisodes(ctx, { final: true });
     await awaitPendingExtraction();
   });
 }

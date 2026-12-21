@@ -54,6 +54,7 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 | `routing` | 条目 ↔ summary 归属建议 | `living_memory source=routing` |
 | `archive` | qmd 只读快照（旧 MEMORY/SCRATCHPAD/daily） | `living_memory source=archive query=软链` |
 | `extract` | 抽取器健康 + 近 30 天抽取产出 / 确认 / 过期 / 被改写（磁盘现算） | `living_memory source=extract` |
+| `episodes` | 会话原文归档只读检索（`query` 必填，可选 `days` / `limit`；会话原文可作证据但不是已确认事实） | `living_memory source=episodes query="EACCES 报错"` |
 
 `due=true` 只看今天到期/该复核的条目，且每条后面直接给建议动作与理由（`建议 renew` / `建议 expire` / `需人工确认`），一眼扫过就能批量拍板；建议只是建议，`expire` / `confirm` / `supersede` 仍要人来执行。`usage.log` 覆盖不足 7 天时一律只给「需人工确认」（冷启动的空数据不判）；`relation` 与 `needs-confirm` 永不自动排。
 
@@ -78,6 +79,7 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 | `export` | 写单文件 JSONL bundle（`file` 必填，拒绝覆盖既有文件，父目录不存在报错；默认只导活动条目，`include_expired` / `include_superseded` / `include_docs` 可按需打开；`file` 以 `.md` 结尾时提示 v1 只做 JSONL） |
 | `import` | 导入 JSONL bundle：默认 `dry_run=true` 只出「新增/跳过/冲突/非法」计划；按 `id` 去重，同 body 跳过，不同 body 记 `import-conflicts.jsonl` 不覆盖（`source=lint` 顶部显示「导入冲突 N 条，待人工裁决」）；`include_archive` / `include_docs` 默认关 |
 | `profile_rebuild` | 重算 `profile.md` 的统计块（幂等，无变化不写盘） |
+| `episode_prune` | 清理超期的会话转录归档（默认 `dry_run=true` 只列；`dry_run=false` 删整文件并清 `meta.json` 与索引；`days` 缺省取 `LIVING_MEMORY_EPISODE_DAYS`） |
 
 存储位置：`LIVING_MEMORY_STORE` 非空时用 `path.resolve(值)` 作库根（默认 `~/.pi/agent/memory`，`TEST_HOME` 优先于它）；备份目录默认 `~/.pi/agent/memory-backups`（自定义库为 `<STORE 父目录>/<STORE 名>-backups`），`LIVING_MEMORY_BACKUP_DIR` 非空时覆盖。
 
@@ -116,6 +118,7 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 | 今天有什么到期 | `living_memory due=true` |
 | SUMMARY 太长 | `living_memory_update action=summary_archive keep=60` |
 | 归档区里翻旧账 | `living_memory source=archive query="某个词"` |
+| 翻上次会话原文 | `living_memory source=episodes query="报错关键词"` |
 | 临时不想被写记忆 | `/memory off` → 完事 `/memory on` |
 | 自检有没有重复/矛盾 | `living_memory source=lint` |
 
@@ -145,6 +148,10 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 - 先观察不拦：`LIVING_MEMORY_EXTRACT_GATE=0` 进入影子模式，照样记账但候选继续落库，用来评估误杀率后再收紧；
 - 失败不再静默：落 `extract-failures.jsonl`，`source=extract` 可查原因与原文片段，24 小时内失败会在开屏提示；
 - 关掉：`LIVING_MEMORY_EXTRACT=0`；临时暂停：`/memory off`（连手动 `remember` 也拒写）。
+
+### 情景记忆（会话转录归档）
+
+`episodes/` 是**只读副本**：默认开（`LIVING_MEMORY_EPISODE_DAYS=0` 关闭），保留 90 天到期物理删除；按 `YYYY/MM/<sessionId>.jsonl.gz` 存放 user/assistant 文本（单条截断 2000 字，单文件超 2 MB 轮转），文件 `0o600` / 目录 `0o700`。它不进 `entries/`、不进简报、不进导出 bundle，也永不自动转成条目；检索结果只是会话原文证据，事实结论仍以 `entries` / `summary` 为准。`living_memory_update action=episode_prune` 可 dry-run 预演或手动清理。
 
 ## 10. 故障排查
 

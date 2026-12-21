@@ -5,6 +5,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import * as zlib from "node:zlib";
 import { mem, mkCtx, load, out, counter, writeEntry } from "./harness.ts";
 import type { Seed } from "./harness.ts";
 
@@ -117,6 +118,12 @@ export const CASES: Meta[] = [
   { id: "import-bundle", title: "导入：dry_run 计划 / 同 body 跳过 / 冲突台账 + lint", seed: "empty" },
   { id: "import-archive-docs", title: "导入：归档与文档开关 / superseded 链取新 / 冲突不覆盖", seed: "basic" },
   { id: "harness-field", title: "harness：remember 写 pi / 不进简报 / 旧条目仍合法", seed: "basic" },
+  { id: "episodes-capture", title: "情景记忆：捕获/截断/角色过滤/增量/2MB 轮转/权限/红线", seed: "basic" },
+  { id: "episodes-redline", title: "情景记忆：EXTRACT=0 仍捕获；episodeDays=0 不写且无命中", seed: "basic" },
+  { id: "episodes-search", title: "情景记忆：source=episodes 命中格式/片段/无命中/limit/days/scope/20 文件/64KB", seed: "basic" },
+  { id: "episodes-index", title: "情景记忆：索引懒建/删除重建/v 不符/文件集合与 mtime 失配", seed: "basic" },
+  { id: "episodes-prune", title: "情景记忆：episode_prune dry_run/物理删除/meta+索引清理/日闸自动 prune", seed: "basic" },
+  { id: "episodes-write-fail", title: "情景记忆：目录只读写失败只记一行 activity.log，主流程不受影响", seed: "basic" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -194,6 +201,25 @@ const read = (home: string, p: string) => {
 };
 const exists = (home: string, p: string) => fs.existsSync(path.join(mem(home), p));
 const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
+
+// 情景记忆用例夹具：读 gz 行 / 造消息 / 触发 agent_end + agent_settled
+const epRoot = (home: string) => path.join(mem(home), "episodes");
+const epFile = (home: string, rel: string) => path.join(epRoot(home), rel);
+const readGzLines = (file: string): any[] =>
+  zlib
+    .gunzipSync(fs.readFileSync(file))
+    .toString("utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+const epMsgs = (user: string, assistant: string) => [
+  { role: "user", content: [{ type: "text", text: user }] },
+  { role: "assistant", content: [{ type: "text", text: assistant }] },
+];
+const emitEpisode = async (L: any, ctx: any, messages: any[]) => {
+  await L.handlers.agent_end({ messages });
+  await L.handlers.agent_settled({ aborted: false }, ctx);
+};
 
 /** 召回夹具：默认写 global/explicit 条目，方便直接看简报与召回排序 */
 const addGlobal = (home: string, e: { id: string; subject: string; body: string }) =>
@@ -2892,6 +2918,342 @@ async function body(id: string, home: string) {
       ok("旧条目无 harness 仍合法、lint 不报 harness", !lintTxt.includes("harness"), lintTxt.split("\n")[0]);
       const entry = (await import("./under-test/src/stores/entry-store.ts")).entryStore.list().find((r: any) => r.id === id);
       ok("harness 不进索引行（不参与召回排序）", !!entry && !("harness" in entry.meta), JSON.stringify(entry?.meta));
+      return;
+    }
+
+    case "episodes-capture": {
+      const { loadConfig } = await import("./under-test/src/config.ts");
+      ok("config 默认 episodeDays=90", loadConfig({}).episodeDays === 90, String(loadConfig({}).episodeDays));
+      ok("config 空串回落 90（Number(\"\")!==0）", loadConfig({ LIVING_MEMORY_EPISODE_DAYS: "" }).episodeDays === 90);
+      ok("config 0 关闭归档", loadConfig({ LIVING_MEMORY_EPISODE_DAYS: "0" }).episodeDays === 0);
+      ok("config 负数回落 90", loadConfig({ LIVING_MEMORY_EPISODE_DAYS: "-3" }).episodeDays === 90);
+      ok("config NaN 回落 90", loadConfig({ LIVING_MEMORY_EPISODE_DAYS: "abc" }).episodeDays === 90);
+      ok("config 30 生效", loadConfig({ LIVING_MEMORY_EPISODE_DAYS: "30" }).episodeDays === 30);
+
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const { systemClock } = await import("./under-test/src/config.ts");
+      setClock({ now: () => Date.parse("2026-12-19T10:12:33.000Z"), today: () => "2026-12-19" });
+      const ctx = mkCtx("/work/acme", { sessionId: "7f3a9c21-aaaa-bbbb" });
+      const snap = async () => {
+        const lint = out(await L.call("living_memory", { source: "lint" }, ctx));
+        const brief = String(((await L.handlers.before_agent_start({ systemPrompt: "BASE" }, ctx)) as any)?.systemPrompt ?? "");
+        return {
+          entries: fs.readdirSync(path.join(mem(home), "entries")).sort().join(","),
+          index: read(home, "index.json"),
+          summary: read(home, "summary.md"),
+          todo: read(home, "todo.md"),
+          profile: read(home, "profile.md"),
+          lint,
+          brief,
+        };
+      };
+      const before = await snap();
+      const long = "长".repeat(2300);
+      const msgs1 = [
+        { role: "user", content: [{ type: "text", text: "第一轮：EACCES 报错怎么修" }] },
+        { role: "assistant", content: [{ type: "text", text: `第一轮回答：检查权限 ${long}` }] },
+        { role: "system", content: [{ type: "text", text: "系统提示不应入档" }] },
+        { role: "toolResult", content: [{ type: "text", text: "工具输出不应入档" }] },
+      ];
+      await emitEpisode(L, ctx, msgs1);
+      const rel = "2026/12/7f3a9c21-aaaa-bbbb.jsonl.gz";
+      const file = epFile(home, rel);
+      ok("episodes 文件存在（YYYY/MM/<sessionId>.jsonl.gz）", fs.existsSync(file), file);
+      const rows1 = fs.existsSync(file) ? readGzLines(file) : [];
+      ok("只留 user/assistant 两类角色", rows1.length === 2 && rows1.map((r) => r.role).join(",") === "user,assistant", JSON.stringify(rows1.map((r) => r.role)));
+      ok("行含 ts/role/text 字段", rows1.every((r) => typeof r.ts === "string" && /^\d{4}-\d{2}-\d{2}T/.test(r.ts) && typeof r.text === "string"));
+      ok("超 2000 字 text 截断并加 …（≤2000）", rows1[1]?.text.length <= 2000 && rows1[1]?.text.endsWith("…"), `${rows1[1]?.text.length} / ${rows1[1]?.text.slice(-2)}`);
+      const meta = JSON.parse(read(home, "episodes/2026/12/meta.json") || "{}");
+      const me = meta["7f3a9c21-aaaa-bbbb"];
+      ok(
+        "meta.json 记录 sessionId/cwd/started_at/updated_at/lines",
+        me?.sessionId === "7f3a9c21-aaaa-bbbb" && me?.cwd === "/work/acme" && me?.lines === 2 && !!me?.started_at && me?.updated_at === "2026-12-19T10:12:33.000Z",
+        JSON.stringify(me),
+      );
+      const modeFile = fs.statSync(file).mode & 0o777;
+      const modeDir = fs.statSync(path.join(mem(home), "episodes")).mode & 0o777;
+      const modeMonth = fs.statSync(path.join(mem(home), "episodes", "2026", "12")).mode & 0o777;
+      ok("文件权限 0o600 / 目录 0o700", modeFile === 0o600 && modeDir === 0o700 && modeMonth === 0o700, `${modeFile.toString(8)} ${modeDir.toString(8)} ${modeMonth.toString(8)}`);
+      const after = await snap();
+      ok(
+        "红线：捕获不改 entries/index/summary/todo/profile",
+        after.entries === before.entries && after.index === before.index && after.summary === before.summary && after.todo === before.todo && after.profile === before.profile,
+      );
+      ok("红线：捕获不改 lint / brief 输出", after.lint === before.lint && after.brief === before.brief, `${after.lint.slice(0, 24)} | ${after.brief.slice(0, 24)}`);
+
+      const msgs2 = [...msgs1, { role: "user", content: "第二轮：权限已修好" }, { role: "assistant", content: [{ type: "text", text: "第二轮回答：确认" }] }];
+      await emitEpisode(L, ctx, msgs2);
+      const rows2 = readGzLines(file);
+      ok(
+        "第二轮增量追加：行数 4 且前一轮不重复",
+        rows2.length === 4 && rows2.filter((r) => r.text.includes("EACCES")).length === 1 && rows2[2]?.text === "第二轮：权限已修好",
+        JSON.stringify(rows2.map((r) => r.text.slice(0, 12))),
+      );
+      await emitEpisode(L, ctx, msgs2);
+      ok("同一消息数组再次 settle 不重复追加", readGzLines(file).length === 4, String(readGzLines(file).length));
+      ok("meta lines 累加到 4", JSON.parse(read(home, "episodes/2026/12/meta.json"))["7f3a9c21-aaaa-bbbb"].lines === 4);
+
+      const rctx = mkCtx("/work/acme", { sessionId: "rot12345-sess" });
+      const dir = path.join(epRoot(home), "2026", "12");
+      const bigLine = JSON.stringify({ ts: "2026-12-19T10:00:00.000Z", role: "user", text: "长".repeat(1990) });
+      const bigText = `${Array.from({ length: 1100 }, () => bigLine).join("\n")}\n`;
+      ok("伪造大文件解压 >2MB", Buffer.byteLength(bigText, "utf8") > 2 * 1024 * 1024, String(Buffer.byteLength(bigText, "utf8")));
+      fs.writeFileSync(path.join(dir, "rot12345-sess.jsonl.gz"), zlib.gzipSync(Buffer.from(bigText, "utf8")));
+      await emitEpisode(L, rctx, [{ role: "user", content: "轮转后的新消息" }]);
+      const rotBase = path.join(dir, "rot12345-sess.jsonl.gz");
+      const rot2 = path.join(dir, "rot12345-sess-2.jsonl.gz");
+      ok("超 2MB 轮转到 <sessionId>-2.jsonl.gz", fs.existsSync(rot2) && readGzLines(rot2).some((r) => r.text === "轮转后的新消息"), fs.existsSync(rot2) ? "ok" : "missing");
+      ok("轮转后原文件保留且仍 >2MB", fs.existsSync(rotBase) && Buffer.byteLength(zlib.gunzipSync(fs.readFileSync(rotBase)).toString("utf8"), "utf8") > 2 * 1024 * 1024);
+
+      const sctx = mkCtx("/work/acme", { sessionId: "shutdown-1234" });
+      await L.handlers.agent_end({ messages: [{ role: "user", content: "关机会话消息" }] });
+      await L.handlers.session_shutdown({}, sctx);
+      const sfile = epFile(home, "2026/12/shutdown-1234.jsonl.gz");
+      ok("session_shutdown 兜底 flush 落盘", fs.existsSync(sfile) && readGzLines(sfile)[0]?.text === "关机会话消息", fs.existsSync(sfile) ? "ok" : "missing");
+      setClock(systemClock);
+      return;
+    }
+    case "episodes-redline": {
+      const L = await load(home, { ...AUTO_OFF, LIVING_MEMORY_EXTRACT: "0" });
+      const { setClock, setConfig } = await import("./under-test/living-memory.ts");
+      const { systemClock } = await import("./under-test/src/config.ts");
+      setClock({ now: () => Date.parse("2026-12-19T10:12:33.000Z"), today: () => "2026-12-19" });
+      const ctx = mkCtx("/work/acme", { sessionId: "extract-off-01" });
+      const entriesBefore = fs.readdirSync(path.join(mem(home), "entries")).sort().join(",");
+      const summaryBefore = read(home, "summary.md");
+      const todoBefore = read(home, "todo.md");
+      const profileBefore = read(home, "profile.md");
+      await emitEpisode(L, ctx, epMsgs("抽取关闭时的会话", "抽取关闭时仍归档"));
+      const file = epFile(home, "2026/12/extract-off-01.jsonl.gz");
+      ok("LIVING_MEMORY_EXTRACT=0 仍捕获", fs.existsSync(file) && readGzLines(file).length === 2, fs.existsSync(file) ? "ok" : "missing");
+      ok(
+        "捕获后 entries/ 与文档面不变",
+        fs.readdirSync(path.join(mem(home), "entries")).sort().join(",") === entriesBefore &&
+          read(home, "summary.md") === summaryBefore &&
+          read(home, "todo.md") === todoBefore &&
+          read(home, "profile.md") === profileBefore,
+      );
+      setConfig({ episodeDays: 0 });
+      const ctx2 = mkCtx("/work/acme", { sessionId: "zero-days-01" });
+      await emitEpisode(L, ctx2, epMsgs("零天不写", "零天不写回答"));
+      ok("episodeDays=0 不写新文件", !fs.existsSync(epFile(home, "2026/12/zero-days-01.jsonl.gz")));
+      const hit = out(await L.call("living_memory", { source: "episodes", query: "抽取关闭时的会话" }, ctx2));
+      ok("episodeDays=0 检索返回无命中", hit === "无命中", hit);
+      ok("episodeDays=0 不创建 episode-index.json", !exists(home, "episode-index.json"));
+      const prune = out(await L.call("living_memory_update", { action: "episode_prune", dry_run: false }, ctx2));
+      ok("episodeDays=0 默认 episode_prune 跳过且不删旧文件", prune.includes("跳过") && fs.existsSync(file), prune.slice(0, 80));
+      setConfig({ episodeDays: 90 });
+      setClock(systemClock);
+      return;
+    }
+    case "episodes-search": {
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const { systemClock } = await import("./under-test/src/config.ts");
+      const at = (iso: string) => setClock({ now: () => Date.parse(iso), today: () => iso.slice(0, 10) });
+      const ctxA = mkCtx("/work/acme", { sessionId: "7f3a9c21-aaaa" });
+      const ctxB = mkCtx("/work/other", { sessionId: "11112222-bbbb" });
+      const ctxC = mkCtx("/work/acme", { sessionId: "33334444-cccc" });
+      at("2026-12-01T10:00:00.000Z");
+      await emitEpisode(L, ctxC, epMsgs("EACCES 权限报错 旧会话", "旧回答"));
+      at("2026-12-19T10:00:00.000Z");
+      await emitEpisode(L, ctxA, [
+        { role: "user", content: [{ type: "text", text: `EACCES 权限报错 排查：\n   多空格   ${"细节 ".repeat(60)} TAILMARKER_XYZ` }] },
+        { role: "assistant", content: [{ type: "text", text: "EACCES 权限报错 已修好：chmod 700" }] },
+      ]);
+      await emitEpisode(L, ctxB, epMsgs("EACCES 权限报错 其他项目", "其他回答"));
+      const res = out(await L.call("living_memory", { source: "episodes", query: "EACCES 权限报错" }, ctxA));
+      const lines = res.split("\n").filter(Boolean);
+      ok("命中行格式 YYYY-MM-DD <session 前 8 位> <片段>", lines.length >= 2 && lines.every((l) => /^\d{4}-\d{2}-\d{2} [0-9a-z-]{8} .+$/.test(l)), res.slice(0, 160));
+      const linesA = lines.filter((l) => l.includes("7f3a9c21"));
+      const longLine = linesA.find((l) => l.includes("排查")) ?? "";
+      const snippetA = longLine.replace(/^\S+ \S+ /, "");
+      ok(
+        "片段 ≤120 字、空白压缩且不含全文/尾标记",
+        linesA.length === 2 &&
+          linesA.every((l) => l.replace(/^\S+ \S+ /, "").length <= 120) &&
+          snippetA.length > 0 &&
+          snippetA.endsWith("…") &&
+          !snippetA.includes("TAILMARKER_XYZ") &&
+          !/\s{2,}/.test(snippetA),
+        `${snippetA.length} / ${snippetA.slice(-24)}`,
+      );
+      ok("scope 过滤：其他 cwd 的会话不出现", !lines.some((l) => l.includes("11112222")), res.slice(0, 200));
+      ok("默认不额外限窗：旧会话（2026-12-01）可见", lines.some((l) => l.includes("2026-12-01 33334444")), res.slice(0, 200));
+      const res7 = out(await L.call("living_memory", { source: "episodes", query: "EACCES 权限报错", days: 7 }, ctxA));
+      ok("days=7 排除 18 天前的会话", !res7.includes("33334444") && res7.includes("7f3a9c21"), res7.slice(0, 160));
+      const resB = out(await L.call("living_memory", { source: "episodes", query: "EACCES 权限报错" }, ctxB));
+      ok("换 cwd 查到对应项目会话", resB.includes("11112222") && !resB.includes("7f3a9c21"), resB.slice(0, 160));
+      const none = out(await L.call("living_memory", { source: "episodes", query: "nonexistenttokenqqqq" }, ctxA));
+      ok("无命中返回「无命中」", none === "无命中", none);
+      const emptyQ = out(await L.call("living_memory", { source: "episodes", query: "" }, ctxA));
+      ok("query 必填校验", emptyQ.includes("必须带 query"), emptyQ);
+
+      const ctxD = mkCtx("/work/acme", { sessionId: "44445555-dddd" });
+      await emitEpisode(L, ctxD, Array.from({ length: 25 }, (_, i) => ({ role: "user", content: `限额测试词 第 ${i} 条` })));
+      const qlines = async (extra: Record<string, any> = {}) =>
+        out(await L.call("living_memory", { source: "episodes", query: "限额测试词", ...extra }, ctxA)).split("\n").filter(Boolean);
+      const lim1 = await qlines({ limit: 1 });
+      const lim2 = await qlines({ limit: 2 });
+      const limDef = await qlines();
+      const lim50 = await qlines({ limit: 50 });
+      ok("limit=1/2/默认5/上限20 生效", lim1.length === 1 && lim2.length === 2 && limDef.length === 5 && lim50.length === 20, `${lim1.length}/${lim2.length}/${limDef.length}/${lim50.length}`);
+
+      for (let i = 0; i < 25; i++) {
+        const sid = `file${String(i).padStart(2, "0")}-aaaa`;
+        await emitEpisode(L, mkCtx("/work/acme", { sessionId: sid }), [
+          { role: "user", content: `候选上限词 会话${i}${i >= 20 ? " 排除标记词" : ""}` },
+        ]);
+      }
+      out(await L.call("living_memory", { source: "episodes", query: "预热不存在词" }, ctxA)); // 先建索引
+      const capped = out(await L.call("living_memory", { source: "episodes", query: "候选上限词 排除标记词" }, ctxA));
+      ok(
+        "候选最多读 20 个文件（同 ts 按路径取前 20，后 5 个的独占词不出现）",
+        capped.includes("候选上限词") && !capped.includes("排除标记词") && capped.split("\n").filter(Boolean).length === 5,
+        capped.slice(0, 120),
+      );
+
+      const ctxBig = mkCtx("/work/acme", { sessionId: "55556666-eeee" });
+      const filler = "填".repeat(1990);
+      const bigMsgs = [
+        { role: "user", content: `前段可见词 ${filler}` },
+        ...Array.from({ length: 38 }, (_, i) => ({ role: "user", content: `${i} ${filler}` })),
+        { role: "user", content: `后段隐藏词 ${filler}` },
+      ];
+      await emitEpisode(L, ctxBig, bigMsgs);
+      const bigFile = epFile(home, "2026/12/55556666-eeee.jsonl.gz");
+      const bigLen = Buffer.byteLength(zlib.gunzipSync(fs.readFileSync(bigFile)).toString("utf8"), "utf8");
+      ok("64KB 测试文件解压后 >64KB", bigLen > 65536, String(bigLen));
+      const frontHit = out(await L.call("living_memory", { source: "episodes", query: "前段可见词" }, ctxA));
+      ok("64KB 内的消息可命中", frontHit.includes("55556666") && frontHit.includes("前段可见词"), frontHit.slice(0, 120));
+      const backHit = out(await L.call("living_memory", { source: "episodes", query: "后段隐藏词" }, ctxA));
+      ok("超过 64KB 的后半段不参与检索（无命中）", backHit === "无命中", backHit.slice(0, 120));
+      setClock(systemClock);
+      return;
+    }
+    case "episodes-index": {
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const { systemClock } = await import("./under-test/src/config.ts");
+      setClock({ now: () => Date.parse("2026-12-19T10:00:00.000Z"), today: () => "2026-12-19" });
+      const ctx = mkCtx("/work/acme", { sessionId: "indexabc-0001" });
+      await emitEpisode(L, ctx, epMsgs("索引重建测试词 原始会话", "回答"));
+      ok("检索前不主动建索引（懒建）", !exists(home, "episode-index.json"));
+      const r1 = out(await L.call("living_memory", { source: "episodes", query: "索引重建测试词" }, ctx));
+      ok("首次检索懒建索引并命中", r1.includes("indexabc") && exists(home, "episode-index.json"));
+      const idx1 = JSON.parse(read(home, "episode-index.json"));
+      const d0 = idx1.docs?.[0];
+      ok(
+        "索引 v=1 且 docs/inv 形状正确（path 相对 episodes/）",
+        idx1.v === 1 && Array.isArray(idx1.docs) && idx1.docs.length === 1 && Array.isArray(idx1.inv?.["索引"]) &&
+          d0?.path === "2026/12/indexabc-0001.jsonl.gz" && d0?.scope === "project:acme" && d0?.session === "indexabc-0001" && typeof d0?.ntok === "number" && typeof d0?.mtime === "number",
+        JSON.stringify(d0),
+      );
+      fs.rmSync(path.join(mem(home), "episode-index.json"));
+      const r2 = out(await L.call("living_memory", { source: "episodes", query: "索引重建测试词" }, ctx));
+      ok("删掉 episode-index.json 后检索自动重建", r2.includes("indexabc") && exists(home, "episode-index.json"));
+      fs.writeFileSync(path.join(mem(home), "episode-index.json"), JSON.stringify({ v: 0, docs: [], inv: {} }));
+      const r3 = out(await L.call("living_memory", { source: "episodes", query: "索引重建测试词" }, ctx));
+      ok("v 不符（v=0）时重建为 v=1", r3.includes("indexabc") && JSON.parse(read(home, "episode-index.json")).v === 1);
+      fs.writeFileSync(path.join(mem(home), "episode-index.json"), "{broken json");
+      const r4 = out(await L.call("living_memory", { source: "episodes", query: "索引重建测试词" }, ctx));
+      ok("索引损坏时重建", r4.includes("indexabc") && JSON.parse(read(home, "episode-index.json")).v === 1);
+      const ctx2 = mkCtx("/work/acme", { sessionId: "newfile2-0002" });
+      await emitEpisode(L, ctx2, epMsgs("索引重建测试词 新会话", "回答2"));
+      const r5 = out(await L.call("living_memory", { source: "episodes", query: "索引重建测试词" }, ctx));
+      const idx5 = JSON.parse(read(home, "episode-index.json"));
+      ok("文件集合变化触发重建（新会话进 docs 且可命中）", r5.includes("newfile2") && idx5.docs.length === 2 && idx5.docs.some((d: any) => d.path === "2026/12/newfile2-0002.jsonl.gz"), `docs=${idx5.docs.length}`);
+      const fpath = path.join(mem(home), "episodes", "2026", "12", "indexabc-0001.jsonl.gz");
+      const future = new Date(Date.now() + 60_000);
+      fs.utimesSync(fpath, future, future);
+      const r6 = out(await L.call("living_memory", { source: "episodes", query: "索引重建测试词" }, ctx));
+      const idx6 = JSON.parse(read(home, "episode-index.json"));
+      const doc6 = idx6.docs.find((d: any) => d.path === "2026/12/indexabc-0001.jsonl.gz");
+      ok("文件 mtime 失配触发重建并记录新 mtime", r6.includes("indexabc") && !!doc6 && Math.abs(doc6.mtime - fs.statSync(fpath).mtimeMs) < 0.001, `${doc6?.mtime} / ${fs.statSync(fpath).mtimeMs}`);
+      setClock(systemClock);
+      return;
+    }
+    case "episodes-prune": {
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const { systemClock } = await import("./under-test/src/config.ts");
+      const at = (iso: string, today: string) => setClock({ now: () => Date.parse(iso), today: () => today });
+      const ctxOld = mkCtx("/work/acme", { sessionId: "old00001-aaaa" });
+      at("2026-09-01T10:00:00.000Z", "2026-09-01");
+      await emitEpisode(L, ctxOld, epMsgs("oldpruneonly 旧档应被清理", "旧回答"));
+      const oldFile = epFile(home, "2026/09/old00001-aaaa.jsonl.gz");
+      const ctxNew = mkCtx("/work/acme", { sessionId: "new00002-bbbb" });
+      at("2026-12-19T10:00:00.000Z", "2026-12-19");
+      await emitEpisode(L, ctxNew, epMsgs("newkeeponly 新档不应被清理", "新回答"));
+      const newFile = epFile(home, "2026/12/new00002-bbbb.jsonl.gz");
+      ok("准备：旧/新会话文件都在", fs.existsSync(oldFile) && fs.existsSync(newFile));
+      // 建索引（旧会话超出 90 天保留期，检索无命中但索引表应包含它）
+      const pre = out(await L.call("living_memory", { source: "episodes", query: "oldpruneonly" }, ctxNew));
+      ok("超保留期会话检索无命中但索引已建", pre === "无命中" && exists(home, "episode-index.json"), pre);
+      const pruneLines0 = count(read(home, "activity.log"), /episode prune n=/g);
+      const dry = out(await L.call("living_memory_update", { action: "episode_prune" }, ctxNew));
+      ok("episode_prune 默认 dry_run=true 只列不删", dry.includes("dry_run=true") && dry.includes("将删除 1 个文件") && dry.includes("2026/09/old00001-aaaa.jsonl.gz") && fs.existsSync(oldFile), dry.split("\n").slice(0, 2).join(" | "));
+      ok("dry_run 不写 activity.log", count(read(home, "activity.log"), /episode prune n=/g) === pruneLines0);
+      const dry500 = out(await L.call("living_memory_update", { action: "episode_prune", days: 500 }, ctxNew));
+      ok("days 参数生效（500 天内无过期 → 0 个）", dry500.includes("没有超过保留期（500 天）") && fs.existsSync(oldFile), dry500);
+      const real = out(await L.call("living_memory_update", { action: "episode_prune", dry_run: false }, ctxNew));
+      ok("dry_run=false 物理删除整文件并返回计数", real.includes("dry_run=false") && real.includes("已删除 1 个文件") && !fs.existsSync(oldFile), real.split("\n").slice(0, 2).join(" | "));
+      ok("删后清 meta 条目（保留其它会话）", !JSON.parse(read(home, "episodes/2026/09/meta.json") || "{}")["old00001-aaaa"] && !!JSON.parse(read(home, "episodes/2026/12/meta.json") || "{}")["new00002-bbbb"]);
+      ok("删后 activity.log 记 episode prune n=1", count(read(home, "activity.log"), /episode prune n=/g) === pruneLines0 + 1 && read(home, "activity.log").includes("episode prune n=1"));
+      const idx = JSON.parse(read(home, "episode-index.json"));
+      ok("删后同步清索引对应 doc（其它 doc 保留）", !idx.docs.some((d: any) => d.path === "2026/09/old00001-aaaa.jsonl.gz") && idx.docs.some((d: any) => d.path === "2026/12/new00002-bbbb.jsonl.gz"), JSON.stringify(idx.docs.map((d: any) => d.path)));
+
+      // 日闸自动 prune：每个本地日只跑一次
+      const ctxOld2 = mkCtx("/work/acme", { sessionId: "old00003-cccc" });
+      at("2026-09-02T10:00:00.000Z", "2026-09-02");
+      await emitEpisode(L, ctxOld2, epMsgs("日闸自动清理会话", "旧回答2"));
+      const old2File = epFile(home, "2026/09/old00003-cccc.jsonl.gz");
+      ok("准备：日闸前旧会话文件存在", fs.existsSync(old2File));
+      at("2026-12-20T10:00:00.000Z", "2026-12-20");
+      await L.handlers.session_start({ reason: "startup" }, mkCtx("/work/acme"));
+      ok("session_start 日闸内自动 prune 删除过期会话", !fs.existsSync(old2File) && count(read(home, "activity.log"), /episode prune n=/g) === pruneLines0 + 2, fs.existsSync(old2File) ? "still exists" : "deleted");
+      ok("日闸写入 autopilot-day 戳", exists(home, "autopilot-day"));
+      const ctxOld3 = mkCtx("/work/acme", { sessionId: "old00004-dddd" });
+      at("2026-09-03T10:00:00.000Z", "2026-09-03");
+      await emitEpisode(L, ctxOld3, epMsgs("同日不重复清理会话", "旧回答3"));
+      const old3File = epFile(home, "2026/09/old00004-dddd.jsonl.gz");
+      at("2026-12-20T11:00:00.000Z", "2026-12-20");
+      await L.handlers.session_start({ reason: "startup" }, mkCtx("/work/acme"));
+      ok("同一本地日第二次 session_start 不再 prune（日闸）", fs.existsSync(old3File) && count(read(home, "activity.log"), /episode prune n=/g) === pruneLines0 + 2);
+      at("2026-12-21T10:00:00.000Z", "2026-12-21");
+      await L.handlers.session_start({ reason: "startup" }, mkCtx("/work/acme"));
+      ok("换日后日闸再次 prune", !fs.existsSync(old3File) && count(read(home, "activity.log"), /episode prune n=/g) === pruneLines0 + 3);
+      setClock(systemClock);
+      return;
+    }
+    case "episodes-write-fail": {
+      const L = await load(home, AUTO_OFF);
+      const { setClock } = await import("./under-test/living-memory.ts");
+      const { systemClock } = await import("./under-test/src/config.ts");
+      setClock({ now: () => Date.parse("2026-12-19T10:00:00.000Z"), today: () => "2026-12-19" });
+      const epDir = path.join(mem(home), "episodes");
+      fs.mkdirSync(epDir, { recursive: true, mode: 0o700 });
+      fs.chmodSync(epDir, 0o500);
+      const ctx = mkCtx("/work/acme", { sessionId: "fail-sess-01" });
+      const beforeLines = read(home, "activity.log").split("\n").filter(Boolean);
+      await emitEpisode(L, ctx, epMsgs("写失败时的会话", "写失败回答"));
+      const afterLines = read(home, "activity.log").split("\n").filter(Boolean);
+      const added = afterLines.filter((l) => !beforeLines.includes(l));
+      ok(
+        "目录只读时写失败只多一行 activity.log（episode write failed）",
+        added.length === 1 && added[0].includes("episode write failed session=fail-sess-01 err="),
+        added.join(" | ").slice(0, 160),
+      );
+      ok("写失败不产生会话文件", !fs.existsSync(path.join(epDir, "2026")));
+      const rem = out(await L.call("remember", { kind: "decision", subject: "写失败后记忆", text: "写失败后仍可正常写条目。", basis: "explicit", source: "test" }, ctx));
+      ok("写失败后 remember 正常", rem.includes("已记入长期记忆"), rem.slice(0, 80));
+      const q = out(await L.call("living_memory", { source: "entries", query: "写失败后记忆" }, ctx));
+      ok("写失败后 living_memory 正常", q.includes("写失败后记忆"), q.slice(0, 80));
+      const pr = out(await L.call("living_memory_update", { action: "episode_prune", dry_run: true }, ctx));
+      ok("episodes 目录只读时 episode_prune 不抛异常", pr.includes("没有超过保留期") || pr.includes("episode_prune"), pr.slice(0, 100));
+      fs.chmodSync(epDir, 0o700);
+      setClock(systemClock);
       return;
     }
     default:

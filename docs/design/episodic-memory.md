@@ -1,6 +1,6 @@
 # 情景记忆（会话转录归档与按需检索）设计
 
-> 状态：未发布规划（0.3.6 之后，见 [roadmap](../roadmap.md)「下一版本（未发布）」第 4 节）。本文只定方案，不含实现；行号对应 HEAD `97ef68b`。
+> 状态：已实现（0.4.0）。设计定稿于 HEAD `97ef68b`（下文行号对应该版本）；v1 实现见 `extensions/src/episodes.ts`。
 
 ## 1. 目标
 
@@ -36,7 +36,7 @@
 | `extensions/src/brief.ts:206` 简报页脚（注入 N 字符） | 不引用 episodes，注入字符数不变 |
 | `extensions/living-memory.ts:328` `living_memory` 的 `source` 枚举、`:390` `living_memory_update` 的 `action` 枚举 | 分别追加 `episodes` 与 `episode_prune` |
 
-新增（规划）模块：`extensions/src/episodes.ts`（L3 层，只依赖 `paths` / `config` / `text` / `clock`，不 import 扩展壳、不 import `stores/`）。会话标识来自 pi 宿主 `ExtensionContext.sessionManager`（`ReadonlySessionManager.getSessionId()`）与 `ExtensionContext.cwd`。
+新增模块：`extensions/src/episodes.ts`（L3 层，只依赖 `paths` / `config` / `text` / `clock`，不 import 扩展壳、不 import `stores/`）。会话标识来自 pi 宿主 `ExtensionContext.sessionManager`（`ReadonlySessionManager.getSessionId()`）与 `ExtensionContext.cwd`。
 
 ## 4. 数据布局与格式
 
@@ -160,16 +160,13 @@
 
 必须跑的命令：
 
-- `bun tests/run.ts`（现有 534/534 断言全绿 + 新增用例通过）；
+- `bun tests/run.ts`（684/684 断言全绿，含新增 6 个 episodes 用例）；
 - `bun benchmarks/run.ts`（Recall@3 / 拒答不退化，且 `brief_chars_mean` / `注入字符` 不涨）；
 - `bun run typecheck`（`tsc --noEmit`）。
 
 ## 13. 风险与代价
 
-- **磁盘**：会话原文按 gz 压缩，单条约 2–6 KB 原文压后约 0.5–2 KB；按 90 天保留、每日 1–2 个会话估算在数十 MB 量级，单会话 2 MB 轮转给出硬顶。到期自动删除；`episodes/` 随 `STORE` 走，不进导入/导出 bundle。
-- **隐私（需要用户拍板）**：默认捕获本地会话意味着原始转录（可能含路径、密钥、他人信息）落到磁盘。两个选项：
-  - **A（推荐）**：默认开捕获、保留 90 天，`LIVING_MEMORY_EPISODE_DAYS=0` 可关闭；文件 `0o600` / 目录 `0o700`，本地不上传，到期物理删除；
-  - B：默认关，用户显式设 `LIVING_MEMORY_EPISODE_DAYS=90` 才开启（更保守，但多数人不会开，功能等于没有）。
-  - 推荐 A：与现有 `activity.log` / `miss.log` 的本地明文落盘假设同级，且给了关闭开关与到期删除；若隐私评审认为转录比日志敏感，再改默认 B 或加脱敏钩子。
+- **磁盘（实测）**：本机 `~/.pi/agent/sessions` 265 个会话原始 230.8 MB；按本设计规则（仅 user/assistant 文本、单条 2000 字符截断）抽出的 JSONL 为 2.4 MB、gzip 后 **1.1 MB**（约原始 0.5%）；单会话 gz 中位 3.0 KB / 平均 4.2 KB / 最大 187.6 KB；90 天保留期下 `episodes/` 目录长期在 1–3 MB（对照当前记忆库 3.7 MB）。单会话 2 MB 轮转给出硬顶；到期自动删除；`episodes/` 随 `STORE` 走，不进导入/导出 bundle。
+- **隐私（已拍板：默认开（选项 A））**：默认捕获本地会话，原始转录（可能含路径、密钥、他人信息）落到磁盘；保留 90 天，`LIVING_MEMORY_EPISODE_DAYS=0` 可关闭；文件 `0o600` / 目录 `0o700`，本地不上传，到期物理删除。与现有 `activity.log` / `miss.log` 的本地明文落盘假设同级；若后续隐私评审认为转录比日志敏感，再改默认关或加脱敏钩子。
 - **检索质量**：单文件 64 KB 解压上限意味着超长会话后半段 v1 检不到；`tokensOf` 的 40 词元截断让长行词元覆盖有限。v1 先接受，用实际使用评估后再决定 v2 是否做块级切分。
 - **成本**：每次 `agent_settled` 解压 + 重压当前会话文件（≤2 MB），CPU / IO 有界但不为零；写失败静默不影响主流程。

@@ -62,6 +62,8 @@ flowchart TB
     UG["usage.log<br/>recall <id>…"]
     XF[extract-failures.jsonl]
     XG[extract-gates.jsonl]
+    EP["episodes/YYYY/MM/*.jsonl.gz<br/>只读会话转录 + meta.json"]
+    EI[episode-index.json]
     AR[archive/<br/>旧 MEMORY · SCRATCHPAD · daily]
   end
 
@@ -84,12 +86,17 @@ flowchart TB
   G --> EX & SM & TD
   D --> SM & TD & PF & I2 & I3
   X --> E & XF
+  H1 -->|agent_end / agent_settled / session_shutdown| EP
+  EP --> EI
+  T2 -->|source=episodes| EP
   CACHE --> E & SM & TD
   AR --> QMD
   T2 -->|source=archive| QMD
 ```
 
 要点：**简报只读三个索引**（token 成本与库规模脱钩），**正文只在需要时读**（详情、查重候选用、关键词命中）。索引都带戳（`目录 mtime+文件数` 或 `文件 mtime+size`），一旦失配就重建，所以永远可以放心删。
+
+**情景记忆模块 `extensions/src/episodes.ts`**（L3，只依赖 `paths` / `config` / `text`，不 import 扩展壳、不 import `stores/`）：`agent_end` 暂存消息 → `agent_settled` / `session_shutdown` 增量追加 gzip JSONL；`meta.json` 记录 `cwd` / `updated_at` / `lines`；`pruneEpisodes` 按 `updated_at` 物理删除过期会话；`searchEpisodes` 懒建 `episode-index.json`（v=1，文件集合/mtime 失配整表重建）并做 BM25 片段检索。转录不进条目库、简报与导入/导出 bundle。
 
 **时间口径**：条目 id（`YYYYMMDD-HHMMSS-xxxx`）与所有 `YYYY-MM-DD` 日期（`review_after` / `expires_at` / todo 的 `done:` 戳 / summary 归档戳）一律**本地日**——UTC 串在本地 00:00–08:00 会写成昨天；完整 ISO 时间戳（`obtained_at` / `confirmed_at` / `activity.log` / `usage.log`）仍是 UTC 时刻。
 
@@ -258,3 +265,4 @@ flowchart TD
 | 不做向量库 | 语义召回对「事实型记忆」收益有限；关键词 + 元数据足够，且没有模型依赖 |
 | qmd 只读外挂 | 冷数据（旧 MEMORY/daily）不值得日常加载，需要时用外部检索器召回 |
 | 库根可配（`LIVING_MEMORY_STORE`） | 纯文本仍是唯一事实源，换目录即可多库隔离/迁移/测试；备份目录在库外（默认 `~/.pi/agent/memory-backups`，自定义库 `<STORE 父目录>/<STORE 名>-backups`，`LIVING_MEMORY_BACKUP_DIR` 可覆盖）；导出/导入走单文件 JSONL bundle（`extensions/src/portability.ts`，派生索引不导，导入后按目录戳重建；冲突只记 `import-conflicts.jsonl` 待人工） |
+| 会话转录独立归档（`extensions/src/episodes.ts`） | 原始会话是过程证据而非事实：gzip JSONL 只读副本、默认开 90 天保留、独立派生索引 `episode-index.json`，不进 `entries/` 与简报，不调模型，`LIVING_MEMORY_EPISODE_DAYS=0` 可关闭 |

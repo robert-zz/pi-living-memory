@@ -17,10 +17,10 @@ export const out = (r: any): string => {
   return String(r);
 };
 
-export function mkCtx(cwd = "/work/acme", opts: { hasUI?: boolean; confirm?: boolean } = {}) {
+export function mkCtx(cwd = "/work/acme", opts: { hasUI?: boolean; confirm?: boolean; sessionId?: string } = {}) {
   const notes: string[] = [];
   const widgets: Record<string, string[]> = {};
-  const ctx = {
+  const ctx: any = {
     cwd,
     hasUI: opts.hasUI ?? true,
     notes,
@@ -35,6 +35,7 @@ export function mkCtx(cwd = "/work/acme", opts: { hasUI?: boolean; confirm?: boo
       confirm: async () => opts.confirm ?? true,
     },
   };
+  if (opts.sessionId) ctx.sessionManager = { getSessionId: () => opts.sessionId };
   return ctx;
 }
 

@@ -28,7 +28,7 @@ flowchart LR
 | 高置信与证据驱动自动转正；relation / needs-confirm 永久排除 | ✅ |
 | 模块化拆分，依赖单向无环，模块顶层零 IO | ✅ |
 | npm 发布、GitHub Actions、包内 docs | ✅ |
-| 回归测试 106 用例 / 617 断言 | ✅ |
+| 回归测试 112 用例 / 684 断言 | ✅ |
 
 ## v0.2.x — 召回质量基线与工程补齐
 
@@ -116,11 +116,12 @@ event_at: 2026-11-10      # 事件实际发生时间
 
 在召回问题集中加入“现在 / 以前 / 首次提到 / 已经完成 / 计划但未做”等题目，验证时间字段确实改善答案，而不是只增加元数据。
 
-### 4. 情景记忆（会话转录归档与按需检索）（设计见 docs/design/episodic-memory.md）
+### 4. 情景记忆（会话转录归档与按需检索）（已交付 v1，设计见 docs/design/episodic-memory.md）
 
-- 目标：会话转录按**只读副本**归档到 `<STORE>/episodes/YYYY/MM/<sessionId>.jsonl.gz`（每行 `{ts, role, text}`，单会话文件 2 MB 轮转），保留期到期自动物理删除；新增 `living_memory source=episodes query=… days=? limit=?` 按需 BM25 检索会话原文，回答「上次那个报错怎么修的 / 当时为什么选 X / 之前试过什么」这类条目里没有的过程证据。
+- **v1 已交付（0.4.0）**：会话转录按**只读副本**归档到 `<STORE>/episodes/YYYY/MM/<sessionId>.jsonl.gz`（每行 `{ts, role, text}`，仅 user/assistant 文本、单条 2000 字符截断，单会话解压后 2 MB 轮转，同目录 `meta.json`），保留期到期自动物理删除；`living_memory source=episodes query=… days=? limit=?` 按需 BM25 检索会话原文片段（`YYYY-MM-DD <session 前 8 位> <≤120 字片段>`，派生索引 `episode-index.json` 懒建可重建）；`LIVING_MEMORY_EPISODE_DAYS`（默认 90，`0` 关闭）与 `action=episode_prune dry_run=true|false days=N`；`session_start` 日闸内自动 prune。
 - 边界：转录不是事实源——不进 `entries/`、不参与 `lint`/`todo`/`summary`/`brief`，永不自动转成条目，不能被 `confirm`/`expire`；不进简报、不占注入预算（brief 注入字符不得增加）；零新依赖（Node 内置 `zlib`/`fs`）、零网络、不调模型；不做语义向量、不做图谱、不做自动事实化。
-- 触发/验收：现有条目与文档面答不出「当时过程/原文」类问题；验收要求 `bun tests/run.ts` 全绿、`bun benchmarks/run.ts` 的 brief 注入字符不涨；捕获失败只记 `activity.log` 一行，不影响主流程；`LIVING_MEMORY_EPISODE_DAYS`（默认 90，`0` 关闭捕获与归档）与显式 `action=episode_prune dry_run=true|false days=N`。
+- 验收：`bun tests/run.ts` 全绿（含 6 个 episodes 用例）、`bun benchmarks/run.ts` 的 Recall@3 与 brief 注入字符不退化；捕获失败只记 `activity.log` 一行，不影响主流程。
+- **v2（未做，待 v1 实测后再定）**：索引增量持久化（按文件 mtime 只重算变更文件）、同一会话 `-2`/`-3` 片段检索结果合并去重、`source=episodes` 显式 `scope` 过滤参数、可选本机脱敏钩子；仍然不做向量、图谱、自动事实化、跨 harness。
 - 设计：[docs/design/episodic-memory.md](design/episodic-memory.md)。
 
 ### 5. 存储可配与导入/导出（已完成，设计见 docs/design/store-portability.md）
