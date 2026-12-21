@@ -4,7 +4,7 @@
 
 ```bash
 cd ~/Projects/pi-extensions/pi-living-memory/tests
-bun run.ts              # 全部 112 个用例 / 684 断言（约 9s）
+bun run.ts              # 全部 112 个用例 / 703 断言（约 9s）
 bun run.ts --only brief # 单条
 bun run.ts --list       # 列出用例
 ```
@@ -17,19 +17,19 @@ bun run.ts --list       # 列出用例
 - **不碰真库**。`home` 是 `os.tmpdir()` 下的 `lmtest-<case>-xxxx`，跑完即删；任何用例写坏文件都伤不到 `~/.pi/agent/memory/`。
 - **默认中文 locale 钉死**。`run.ts` 给子进程注入 `LANG=zh_CN.UTF-8` 并清空 `LC_ALL`/`LC_MESSAGES`/`LIVING_MEMORY_LANG`，既有中文文案断言不受宿主 locale 影响；`ui-locale-texts` 在用例内自行覆盖并恢复 `LANG`。
 - **被测件来源**：优先包内 `extensions/living-memory.ts`，其次 `~/.pi/agent/extensions/living-memory.ts`（开发副本），可用 `LIVING_MEMORY_SRC=/path/to/x.ts` 覆盖（`setup.ts`）
-- **被测件是运行时复制的副本** `under-test/living-memory.ts`（依据 `memory/README.md` 的 `STORE` 常量自动改写到临时目录，并做符号链接让 `typebox`/pi 包能解析）。所以测试跑的是**当前源码**，不是某个旧版本。
+- **被测件是运行时复制的副本** `under-test/living-memory.ts` 与 `under-test/src/`（不重写 `STORE`；每个用例用临时 `HOME` 让默认库落在临时目录，`TEST_HOME` 用于覆盖，并做符号链接让 `typebox`/pi 包能解析）。所以测试跑的是**当前源码**，不是某个旧版本。
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
 | `run.ts` | 编排：选例 → 建临时 HOME → 子进程跑 → 汇总断言，退出码 |
-| `setup.ts` | 建临时库、拷扩展、改写 `STORE`、符号链接依赖、生成最小 `pi`/`ctx` 桩 |
+| `setup.ts` | 拷扩展源码与 `src/` 到 `under-test/`、同步符号链接依赖（不重写 `STORE`；隔离靠 `HOME`） |
 | `harness.ts` | 造数据种子（`basic`/`bulk`/`empty`/`lint`/`bigEntry`/`routing`）与 `load` / `call` / `out` / `read` 小工具 |
 | `cases.ts` | 112 个用例：断言 + 说明 |
 | `under-test/` | 运行时生成的扩展副本与 `node_modules` 软链，随时可删 |
 
-## 覆盖的用例（全量 112 个 / 684 断言；下表是早期核心用例的关键断言，全表见 `bun run.ts --list`）
+## 覆盖的用例（全量 112 个 / 703 断言；下表是早期核心用例的关键断言，全表见 `bun run.ts --list`）
 
 | 用例 | 关键断言 |
 |---|---|

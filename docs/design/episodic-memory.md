@@ -61,7 +61,7 @@
 1. `agent_end`（`extensions/living-memory.ts:982`）：把本 run 的 `event.messages` 交给 `episodes.ts` 暂存（`noteEpisodeEnd`），不改抽取器的 `lastRunMessages`。
 2. `agent_settled`（`extensions/living-memory.ts:987`）：调用 `flushEpisodes(ctx, { final: false })`：
    - 取 `ctx.sessionManager.getSessionId()` 与 `ctx.cwd`；
-   - 模块级 `writtenBySession: Map<sessionId, number>` 记录该会话已落盘的消息条数，只从暂存数组的 `written` 下标往后追加（**不重读整段历史**）；
+   - 宿主 `agent_end` 的 `event.messages` 是**本轮消息增量**（不是累计数组）；`flushEpisodes` 每次都把暂存的本轮消息整批写入（不再用 `writtenBySession` 下标截取）；同批重复冲（`agent_settled` 后又 `session_shutdown`）按「会话 + 批次 role+text 指纹」去重，`opts.final` 时无论是否提前返回都清空暂存与指纹表项；
    - 把新消息行追加进当前月份 gz：在 `withFileLockSync(<目标 gz>)` 内解压现有内容（有上限）→ 追加新行 → `zlib.gzipSync` 写临时文件再 `writeAtomic` 落盘；单文件超 2 MB 时轮转到 `-2` / `-3`；
    - 更新同目录 `meta.json` 的 `updated_at` / `lines`；
    - **不调用模型**，不等待抽取器，不受 `LIVING_MEMORY_EXTRACT=0` 或 `isPaused()` 影响（暂停只停条目写入，转录归档只看 `LIVING_MEMORY_EPISODE_DAYS`）；
@@ -81,15 +81,15 @@
 }
 ```
 
-- `docs[i].path` 为相对 `<STORE>/episodes/` 的路径；`session` 为会话 id；`scope` 由 `meta.json.cwd` 推导（`project:<basename>` 或 `global`）；`ts` 取该文件最后一条消息时间；`ntok` 为词元总数（BM25 的 `dl`）。
+- `docs[i].path` 为相对 `<STORE>/episodes/` 的路径；`session` 为会话 id；`scope` 由 `meta.json.cwd` 推导（`project:<basename>` 或 `global`）；`ts` 取该文件最后一条消息时间；`ntok` 为该文件**去重词元数**（`tokensOf` 并集大小；BM25 的 `dl` 口径按行词元数）。不可读/损坏文件在 `docs` 留占位（`ts` 空、`ntok=0`），保证文件集合一一对应、索引可收敛；空库不落 `episode-index.json`。
 - `inv`：token → doc 下标数组，词元规则直接调用 `tokensOf`（`extensions/src/text.ts:19`），与条目索引 / 召回同一套切法。`tokensOf` 单次最多 40 个词元，索引按行切词后取并集，不因单行截断丢掉整文件词元。
-- 懒建：检索时若 `episode-index.json` 缺失、`v !== 1`、或 `docs` 与磁盘文件集合 / mtime 不一致，重建整表（保留期内文件数有界）。
+- 懒建：检索时若 `episode-index.json` 缺失、`v !== 1`、或 `docs` 与磁盘文件集合 / mtime 不一致，重建整表（保留期内文件数有界）；空库（`files.length === 0`）直接返回空表，不创建 `STORE` 目录与索引文件。
 - 索引是**派生数据**：删掉、损坏、格式不符一律重建；不进备份以外的任何导出，不进导入/导出 bundle。
 
 ## 7. 检索与输出格式
 
 - 入口：`living_memory source=episodes query=… days=? limit=?`（新增 `source` 值，只读；不写条目、不动 `miss.log`）。
-- 参数：`query` 必填；`days` 可选时间窗（只保留 `ts` 在 N 天内且仍在保留期内的文件；缺省不额外限窗）；`limit` 默认 5、上限 20。
+- 参数：`query` 必填；`days` 可选时间窗（只保留 `ts` 在 N 天内且仍在保留期内的文件；必须为 > 0 的数字，`<=0` / NaN 返回明确参数错误文本，缺省不额外限窗）；`limit` 必须为 > 0 的数字（`<=0` / NaN 返回明确参数错误文本；默认 5、超过 20 夹到 20）。输出时跳过 `ts` 无法解析的命中行（不输出以空格开头的行）。
 - 候选与打分：
   1. 用 `tokensOf(query)` 查 `inv` 取候选 doc 下标；
   2. 候选按 `days` / scope 过滤后，最多取 **20 个文件**读盘；
@@ -150,7 +150,7 @@
 测试要点（新增 `tests/cases.ts` 用例，沿用「一用例一临时 HOME 子进程」模式，`tests/run.ts:219` 注入 `TEST_HOME` / `HOME`）：
 
 1. 捕获：两轮 `agent_end` → `agent_settled` 后 `episodes/YYYY/MM/<sessionId>.jsonl.gz` 存在，解压行数与消息数一致；`text` 超 2000 字符被截断加 `…`；`role` 只留 user / assistant。
-2. 增量：同一会话第二次 `agent_settled` 只追加新消息（不重复前一轮）；`writtenBySession` 计数正确。
+2. 增量：每轮 `agent_end` 只传本轮消息；同一会话第二次 `agent_settled` 只追加新消息（不重复前一轮）；同批重复 settle 按指纹去重（`writtenBySession` 已移除）；三轮回放后三批消息都在 gz 里且无重复。
 3. 轮转：伪造超过 2 MB 的会话，落盘轮转到 `<sessionId>-2.jsonl.gz`。
 4. 红线：捕获后 `entries/`、`index.json`、`summary.md`、`todo.md`、`profile.md` 无新增 / 变化；`renderLint()`、`buildBrief()` 输出不变；`LIVING_MEMORY_EXTRACT=0` 时仍捕获；`LIVING_MEMORY_EPISODE_DAYS=0` 时不写任何文件且 `source=episodes` 返回无命中。
 5. 检索：`living_memory source=episodes query=…` 命中返回 1 行 `YYYY-MM-DD <session 前 8 位> <片段>`，片段 ≤120 字且不含全文；无命中返回「无命中」；`limit`、`days` 生效；最多读 20 个文件、单文件解压 ≤64 KB 的上限生效。
@@ -160,7 +160,7 @@
 
 必须跑的命令：
 
-- `bun tests/run.ts`（684/684 断言全绿，含新增 6 个 episodes 用例）；
+- `bun tests/run.ts`（703/703 断言全绿，含新增 6 个 episodes 用例）；
 - `bun benchmarks/run.ts`（Recall@3 / 拒答不退化，且 `brief_chars_mean` / `注入字符` 不涨）；
 - `bun run typecheck`（`tsc --noEmit`）。
 

@@ -2598,9 +2598,13 @@ async function body(id: string, home: string) {
         const ctx = mkCtx("/work/acme");
         await X.handlers.session_start({ reason: "startup" }, ctx);
         await X.handlers.before_agent_start({ systemPrompt: "BASE", prompt: "自定义库主题" }, ctx);
+        const epCtx = mkCtx("/work/acme", { sessionId: "custom-ep-0001" });
+        await X.handlers.agent_end({ messages: [{ role: "user", content: [{ type: "text", text: "自定义库会话归档词" }] }, { role: "assistant", content: [{ type: "text", text: "自定义库归档回答" }] }] });
+        await X.handlers.agent_settled({ aborted: false }, epCtx);
+        const epHit = out(await X.call("living_memory", { source: "episodes", query: "自定义库会话归档词" }, epCtx));
         U.recordRecallUse(["dummy-id"]);
         const bk = out(await X.call("living_memory_update", { action: "backup", keep: 1 }));
-        console.log(JSON.stringify({ STORE: P.STORE, BACKUP_DIR: P.BACKUP_DIR, rm, td, sm, bk, age: B.lastBackupAgeDays() }));
+        console.log(JSON.stringify({ STORE: P.STORE, BACKUP_DIR: P.BACKUP_DIR, rm, td, sm, bk, epHit, age: B.lastBackupAgeDays() }));
       `;
       const full = runBunEval(fullScript, { HOME: freshHome, LIVING_MEMORY_STORE: customStore, LIVING_MEMORY_EXTRACT: "0" });
       const fj = jsonOut(full);
@@ -2618,8 +2622,19 @@ async function body(id: string, home: string) {
       ok("usage.log 落在自定义目录", hasFile("usage.log"));
       ok("autopilot-day 落在自定义目录", hasFile("autopilot-day"));
       ok("todo-index / summary-index 落在自定义目录", hasFile("todo-index.json") && hasFile("summary-index.json"));
+      const findGz = (dir: string): string[] =>
+        fs.existsSync(dir)
+          ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+              const full = path.join(dir, e.name);
+              return e.isDirectory() ? findGz(full) : e.name.endsWith(".jsonl.gz") ? [full] : [];
+            })
+          : [];
+      ok("episodes/ 落在自定义目录并含会话 gz", hasFile("episodes") && findGz(c("episodes")).length > 0, findGz(c("episodes")).join(","));
+      ok("episode-index.json 落在自定义目录", hasFile("episode-index.json"));
+      ok("source=episodes 命中自定义库归档", String(fj.epHit || "").includes("custom-e") && String(fj.epHit || "").includes("自定义库会话归档词"), String(fj.epHit || "").slice(0, 100));
       const defaultMem = path.join(freshHome, ".pi", "agent", "memory");
       ok("默认目录不生成任何文件", !fs.existsSync(defaultMem), fs.existsSync(defaultMem) ? fs.readdirSync(defaultMem).join(",") : "absent");
+      ok("默认库无 episodes / episode-index.json", !fs.existsSync(path.join(defaultMem, "episodes")) && !fs.existsSync(path.join(defaultMem, "episode-index.json")));
       ok("自定义库备份目录为 <STORE 父目录>/<STORE 名>-backups", fj.BACKUP_DIR === path.join(customParent, "mem-backups"), String(fj.BACKUP_DIR));
       ok("backup 落在新备份目录", fs.existsSync(path.join(customParent, "mem-backups")) && fs.readdirSync(path.join(customParent, "mem-backups")).some((f) => f.endsWith(".tar.gz")), String(fj.bk || ""));
       ok("lastBackupAgeDays 指向新备份目录", typeof fj.age === "number" && fj.age >= 0 && fj.age < 1, String(fj.age));
@@ -2764,6 +2779,21 @@ async function body(id: string, home: string) {
       );
       ok("三开关全开时条目含 active+superseded+expired", allLines.filter((l: any) => l.kind === "entry").length === 4 && rAll.includes("4 条条目") && rAll.includes("3 个文档"), rAll);
       ok("activity.log 记 entries=4 docs=3", read(home, "activity.log").includes(`export file=${allFile} entries=4 docs=3`));
+
+      // export 只读：暂停不拦；写操作仍拦
+      fs.writeFileSync(path.join(mem(home), "paused"), "");
+      const pausedFile = path.join(home, "paused-export.jsonl");
+      const pausedExport = out(await L.call("living_memory_update", { action: "export", file: pausedFile }));
+      ok("export 只读：暂停时仍可导出", pausedExport.includes("已导出") && fs.existsSync(pausedFile), pausedExport.slice(0, 80));
+      const pausedImport = out(await L.call("living_memory_update", { action: "import", file: pausedFile }));
+      const pausedPrune = out(await L.call("living_memory_update", { action: "episode_prune" }));
+      const pausedBackup = out(await L.call("living_memory_update", { action: "backup" }));
+      ok(
+        "暂停时写操作仍被拦（import / episode_prune / backup）",
+        [pausedImport, pausedPrune, pausedBackup].every((x) => x.includes("/memory off")),
+        `${pausedImport.slice(0, 18)} | ${pausedPrune.slice(0, 18)} | ${pausedBackup.slice(0, 18)}`,
+      );
+      fs.rmSync(path.join(mem(home), "paused"), { force: true });
       return;
     }
     case "import-bundle": {
@@ -2847,6 +2877,57 @@ async function body(id: string, home: string) {
       ok("source=lint 顶部显示导入冲突 N 条", lint.startsWith("导入冲突 2 条，待人工裁决"), lint.split("\n")[0]);
       const again = out(await L.call("living_memory_update", { action: "import", file: bundlePath, dry_run: false }));
       ok("重复导入同 id 同 body 跳过不再新增", again.includes("新增 0 / 跳过既有 5") && again.includes("冲突 2"), again.split("\n")[1]);
+
+      // 行级 id 补齐缺失 meta.id；有值且不一致仍报错
+      const NOID = "20260201-000010-noid";
+      const noIdEntry = bundleEntry(NOID, "缺 meta.id 正文。");
+      delete (noIdEntry.meta as Record<string, string>).id;
+      const noIdBundle = path.join(home, "noid.jsonl");
+      fs.writeFileSync(noIdBundle, `${JSON.stringify(noIdEntry)}\n`);
+      const noIdRes = out(await L.call("living_memory_update", { action: "import", file: noIdBundle, dry_run: false }));
+      ok(
+        "bundle meta.id 缺失时用行级 id 补齐",
+        noIdRes.includes("新增 1") && exists(home, `entries/${NOID}.md`) && read(home, `entries/${NOID}.md`).includes(`id: ${NOID}`),
+        noIdRes.split("\n").slice(0, 2).join(" | "),
+      );
+      const mismatchBundle = path.join(home, "mismatch.jsonl");
+      fs.writeFileSync(mismatchBundle, `${JSON.stringify(bundleEntry("20260201-000011-mism", "不一致正文。", { id: "20260201-999999-other" }))}\n`);
+      const mismatchRes = out(await L.call("living_memory_update", { action: "import", file: mismatchBundle }));
+      ok("bundle meta.id 与行级 id 不一致仍报错", mismatchRes.includes("不一致") && !exists(home, "entries/20260201-000011-mism.md"), mismatchRes);
+
+      // 悬空 superseded_by 对所有 bundle entry 检查（不只待写入项）
+      const danglingBundle = path.join(home, "dangling.jsonl");
+      fs.writeFileSync(
+        danglingBundle,
+        `${JSON.stringify(bundleEntry("20260201-000012-ssss", "归档悬空引用正文。", { status: "superseded", superseded_by: "20260201-999998-miss" }))}\n`,
+      );
+      const danglingRes = out(await L.call("living_memory_update", { action: "import", file: danglingBundle }));
+      ok(
+        "悬空 superseded_by 对未写入的归档 entry 也检查",
+        danglingRes.includes("悬空引用 1 处：20260201-000012-ssss → 20260201-999998-miss"),
+        danglingRes,
+      );
+
+      // 本地存在但无法解析的条目文件：导入按冲突处理，不覆盖
+      const U = "20260201-000013-uuuu";
+      fs.writeFileSync(path.join(mem(home), "entries", `${U}.md`), "---\nbroken frontmatter without closing\n本地损坏正文\n");
+      const unparsedBundle = path.join(home, "unparsed.jsonl");
+      fs.writeFileSync(unparsedBundle, `${JSON.stringify(bundleEntry(U, "远端正文不该覆盖损坏本地文件"))}\n`);
+      const unparsedRes = out(await L.call("living_memory_update", { action: "import", file: unparsedBundle, dry_run: false }));
+      ok(
+        "本地存在但无法解析的条目：导入按冲突不覆盖并提示",
+        !read(home, `entries/${U}.md`).includes("远端正文不该覆盖") &&
+          unparsedRes.includes("本地文件存在但无法解析") &&
+          unparsedRes.includes(U) &&
+          unparsedRes.split("\n")[1].includes("冲突 1"),
+        unparsedRes.split("\n").slice(0, 4).join(" | "),
+      );
+      const ledgerAfter = fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+      ok(
+        "无法解析本地文件冲突写入台账（local_status=unparsed）",
+        ledgerAfter.some((r: any) => r.id === U && r.local_status === "unparsed"),
+        JSON.stringify(ledgerAfter.map((r: any) => [r.id, r.local_status])),
+      );
       return;
     }
     case "import-archive-docs": {
@@ -2918,6 +2999,9 @@ async function body(id: string, home: string) {
       ok("旧条目无 harness 仍合法、lint 不报 harness", !lintTxt.includes("harness"), lintTxt.split("\n")[0]);
       const entry = (await import("./under-test/src/stores/entry-store.ts")).entryStore.list().find((r: any) => r.id === id);
       ok("harness 不进索引行（不参与召回排序）", !!entry && !("harness" in entry.meta), JSON.stringify(entry?.meta));
+      await L.call("living_memory_update", { action: "renew", id: "20260101-000001-a1b2" });
+      const oldAfter = read(home, "entries/20260101-000001-a1b2.md");
+      ok("旧条目经 renew 改写后仍不凭空多出 harness 行", !/^harness:/m.test(oldAfter), oldAfter.split("\n").slice(0, 10).join("|"));
       return;
     }
 
@@ -2982,7 +3066,11 @@ async function body(id: string, home: string) {
       );
       ok("红线：捕获不改 lint / brief 输出", after.lint === before.lint && after.brief === before.brief, `${after.lint.slice(0, 24)} | ${after.brief.slice(0, 24)}`);
 
-      const msgs2 = [...msgs1, { role: "user", content: "第二轮：权限已修好" }, { role: "assistant", content: [{ type: "text", text: "第二轮回答：确认" }] }];
+      // 宿主契约：event.messages 每轮只给本轮消息（不是累计数组）
+      const msgs2 = [
+        { role: "user", content: "第二轮：权限已修好" },
+        { role: "assistant", content: [{ type: "text", text: "第二轮回答：确认" }] },
+      ];
       await emitEpisode(L, ctx, msgs2);
       const rows2 = readGzLines(file);
       ok(
@@ -2991,8 +3079,24 @@ async function body(id: string, home: string) {
         JSON.stringify(rows2.map((r) => r.text.slice(0, 12))),
       );
       await emitEpisode(L, ctx, msgs2);
-      ok("同一消息数组再次 settle 不重复追加", readGzLines(file).length === 4, String(readGzLines(file).length));
+      ok("同一批本轮消息再次 settle 指纹去重不重复追加", readGzLines(file).length === 4, String(readGzLines(file).length));
       ok("meta lines 累加到 4", JSON.parse(read(home, "episodes/2026/12/meta.json"))["7f3a9c21-aaaa-bbbb"].lines === 4);
+      const msgs3 = [
+        { role: "user", content: "第三轮：回归完成" },
+        { role: "assistant", content: [{ type: "text", text: "第三轮回答：收工" }] },
+      ];
+      await emitEpisode(L, ctx, msgs3);
+      const rows3 = readGzLines(file);
+      ok(
+        "三轮回放：三批消息都在 gz 里、无重复",
+        rows3.length === 6 &&
+          rows3.filter((r) => r.text.includes("EACCES")).length === 1 &&
+          rows3.filter((r) => r.text === "第二轮：权限已修好").length === 1 &&
+          rows3.filter((r) => r.text === "第三轮：回归完成").length === 1 &&
+          rows3.filter((r) => r.text === "第三轮回答：收工").length === 1 &&
+          rows3[4]?.text === "第三轮：回归完成",
+        JSON.stringify(rows3.map((r) => r.text.slice(0, 12))),
+      );
 
       const rctx = mkCtx("/work/acme", { sessionId: "rot12345-sess" });
       const dir = path.join(epRoot(home), "2026", "12");
@@ -3055,6 +3159,12 @@ async function body(id: string, home: string) {
       const ctxA = mkCtx("/work/acme", { sessionId: "7f3a9c21-aaaa" });
       const ctxB = mkCtx("/work/other", { sessionId: "11112222-bbbb" });
       const ctxC = mkCtx("/work/acme", { sessionId: "33334444-cccc" });
+      const emptyRes = out(await L.call("living_memory", { source: "episodes", query: "空库无命中词" }, ctxA));
+      ok(
+        "空库检索不建 episodes 目录与 episode-index.json",
+        emptyRes === "无命中" && !fs.existsSync(path.join(mem(home), "episodes")) && !exists(home, "episode-index.json"),
+        emptyRes,
+      );
       at("2026-12-01T10:00:00.000Z");
       await emitEpisode(L, ctxC, epMsgs("EACCES 权限报错 旧会话", "旧回答"));
       at("2026-12-19T10:00:00.000Z");
@@ -3099,6 +3209,35 @@ async function body(id: string, home: string) {
       const limDef = await qlines();
       const lim50 = await qlines({ limit: 50 });
       ok("limit=1/2/默认5/上限20 生效", lim1.length === 1 && lim2.length === 2 && limDef.length === 5 && lim50.length === 20, `${lim1.length}/${lim2.length}/${limDef.length}/${lim50.length}`);
+      const dayCall = out(await L.call("living_memory", { source: "episodes", query: "限额测试词", days: 0 }, ctxA));
+      const dayNeg = out(await L.call("living_memory", { source: "episodes", query: "限额测试词", days: -7 }, ctxA));
+      const dayNaN = out(await L.call("living_memory", { source: "episodes", query: "限额测试词", days: "abc" }, ctxA));
+      ok(
+        "days<=0 / NaN 返回明确参数错误（非静默不限窗）",
+        [dayCall, dayNeg, dayNaN].every((x) => x.includes("days 必须是 > 0")) && !dayCall.startsWith("2026"),
+        `${dayCall.slice(0, 22)} | ${dayNeg.slice(0, 22)} | ${dayNaN.slice(0, 22)}`,
+      );
+      const limZero = out(await L.call("living_memory", { source: "episodes", query: "限额测试词", limit: 0 }, ctxA));
+      const limNeg = out(await L.call("living_memory", { source: "episodes", query: "限额测试词", limit: -3 }, ctxA));
+      const limNaN = out(await L.call("living_memory", { source: "episodes", query: "限额测试词", limit: "abc" }, ctxA));
+      ok(
+        "limit<=0 / NaN 返回明确参数错误（非静默默认值）",
+        [limZero, limNeg, limNaN].every((x) => x.includes("limit 必须是 > 0")),
+        `${limZero.slice(0, 22)} | ${limNeg.slice(0, 22)} | ${limNaN.slice(0, 22)}`,
+      );
+      const noDateFile = epFile(home, "2026/12/nodate00-eeee.jsonl.gz");
+      fs.mkdirSync(path.dirname(noDateFile), { recursive: true });
+      fs.writeFileSync(
+        noDateFile,
+        zlib.gzipSync(
+          Buffer.from(
+            `${JSON.stringify({ ts: "not-a-date", role: "user", text: "UNIQUENODATEZZZZ 无日期行" })}\n${JSON.stringify({ ts: "2026-12-19T10:00:00.000Z", role: "assistant", text: "正常行结尾" })}\n`,
+            "utf8",
+          ),
+        ),
+      );
+      const noDateRes = out(await L.call("living_memory", { source: "episodes", query: "UNIQUENODATEZZZZ" }, ctxA));
+      ok("ts 无法解析的命中行被跳过（不输出以空格开头的行）", noDateRes === "无命中" && !noDateRes.startsWith(" "), JSON.stringify(noDateRes));
 
       for (let i = 0; i < 25; i++) {
         const sid = `file${String(i).padStart(2, "0")}-aaaa`;
@@ -3171,6 +3310,21 @@ async function body(id: string, home: string) {
       const idx6 = JSON.parse(read(home, "episode-index.json"));
       const doc6 = idx6.docs.find((d: any) => d.path === "2026/12/indexabc-0001.jsonl.gz");
       ok("文件 mtime 失配触发重建并记录新 mtime", r6.includes("indexabc") && !!doc6 && Math.abs(doc6.mtime - fs.statSync(fpath).mtimeMs) < 0.001, `${doc6?.mtime} / ${fs.statSync(fpath).mtimeMs}`);
+      const brokenPath = path.join(mem(home), "episodes", "2026", "12", "broken0000-ffff.jsonl.gz");
+      fs.writeFileSync(brokenPath, "not a gzip stream");
+      out(await L.call("living_memory", { source: "episodes", query: "索引重建测试词" }, ctx));
+      const idxBroken1 = read(home, "episode-index.json");
+      const brokenDoc = JSON.parse(idxBroken1).docs.find((d: any) => d.path === "2026/12/broken0000-ffff.jsonl.gz");
+      ok("损坏/不可读文件记为占位 doc（ntok=0、ts 空）", !!brokenDoc && brokenDoc.ntok === 0 && brokenDoc.ts === "", JSON.stringify(brokenDoc));
+      const stat1 = fs.statSync(path.join(mem(home), "episode-index.json")).mtimeMs;
+      await new Promise((r) => setTimeout(r, 15));
+      out(await L.call("living_memory", { source: "episodes", query: "索引重建测试词" }, ctx));
+      const idxBroken2 = read(home, "episode-index.json");
+      ok(
+        "占位后索引收敛不再重建",
+        idxBroken2 === idxBroken1 && fs.statSync(path.join(mem(home), "episode-index.json")).mtimeMs === stat1,
+        `${idxBroken2 === idxBroken1} / ${fs.statSync(path.join(mem(home), "episode-index.json")).mtimeMs === stat1}`,
+      );
       setClock(systemClock);
       return;
     }

@@ -189,7 +189,6 @@ export function healLegacyNames(): void {
     }
   }
 }
-healLegacyNames();
 // 大写与小写并存的孪生文件（通常是陈旧实例写回来的）：按需探测，改一次数量就少一次
 export function legacyTwins(): string {
   const found: string[] = [];

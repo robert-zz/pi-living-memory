@@ -157,7 +157,11 @@ class FileEntryStore implements EntryStore {
     const cold = path.join(EXPIRED_DIR, `${meta.id}.md`);
     const target = opts?.archived ? cold : fs.existsSync(live) || !fs.existsSync(cold) ? live : cold;
     const order = ["id", "kind", "status", "subject", "scope", "source", "obtained_at", "confirmed_at", "expires_at", "review_after", "confidence", "evidence", "action_impact", "supersedes", "superseded_by", "harness"];
-    const fm = order.map((k) => `${k}: ${meta[k] ?? ""}`).join("\n");
+    // harness 为空（旧条目未带该字段）时不输出空行，避免 confirm/expire/renew 改写时凭空多出 `harness: `
+    const fm = order
+      .filter((k) => k !== "harness" || (meta[k] ?? "").trim() !== "")
+      .map((k) => `${k}: ${meta[k] ?? ""}`)
+      .join("\n");
     writeAtomic(target, `---\n${fm}\n---\n${body.trim()}\n`);
     // 活动条目落盘即让全量缓存失效（原先由 writeAtomic 统一清；缓存归 store 后在这里清，口径等价）
     if (target === live) entriesCache = null;

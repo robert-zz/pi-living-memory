@@ -37,10 +37,10 @@ type EpisodeMetaFile = Record<string, EpisodeMetaEntry>;
 type EpisodeIndexDoc = { path: string; session: string; scope: string; ts: string; ntok: number; mtime: number };
 type EpisodeIndex = { v: number; docs: EpisodeIndexDoc[]; inv: Record<string, number[]> };
 
-/** 暂存的本轮 event.messages；与抽取器的 lastRunMessages 分开，不受 EXTRACT=0 / paused 影响 */
+/** 暂存的本轮 event.messages（宿主契约：每轮只给本轮消息）；与抽取器的 lastRunMessages 分开，不受 EXTRACT=0 / paused 影响 */
 let pendingMessages: any[] = [];
-/** 每个会话已落盘的消息条数（消息数组下标），增量追加不重读整段历史 */
-const writtenBySession = new Map<string, number>();
+/** 每个会话最近一次成功落盘的批次指纹（role+text 哈希）：agent_settled / session_shutdown 重复冲同一批时去重 */
+const flushedFingerprintBySession = new Map<string, string>();
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -62,6 +62,16 @@ function truncateEpisodeText(text: string): string {
   return text.length > MAX_MSG_CHARS ? `${text.slice(0, MAX_MSG_CHARS - 1)}…` : text;
 }
 
+/** 批次指纹：只取 role+text（不含落盘时刻 ts），用于同批重复 settle 去重 */
+function batchFingerprint(rows: EpisodeLine[]): string {
+  let h = 5381;
+  for (const r of rows) {
+    const s = `${r.role}\u0000${r.text}\u0000`;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  }
+  return `${rows.length}:${h}`;
+}
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -75,14 +85,39 @@ function writeAtomicPrivate(file: string, data: Buffer | string): void {
 
 /**
  * gzip 解压并截断到 maxBytes：先走 maxOutputLength 硬上限，超限时（Node/Bun 会抛 ERR_BUFFER_TOO_LARGE）
- * 回退为完整解压后切片，保证「超出部分不参与」且调用方拿到的是可解析前缀。
+ * 回退为有界解压（用最长可解压的压缩前缀二分，Z_SYNC_FLUSH 允许截断流），避免整文件全量解压撑爆内存；
+ * 未知错误降级为空串并记 debug，不向上抛。
  */
 function gunzipTruncated(buf: Buffer, maxBytes: number): string {
   try {
     return zlib.gunzipSync(buf, { maxOutputLength: maxBytes }).toString("utf8");
   } catch (err: any) {
-    if (err?.code !== "ERR_BUFFER_TOO_LARGE") throw err;
-    return zlib.gunzipSync(buf).subarray(0, maxBytes).toString("utf8");
+    if (err?.code !== "ERR_BUFFER_TOO_LARGE") {
+      logger.debug(`episode gunzip failed: ${errText(err)}`);
+      return "";
+    }
+  }
+  try {
+    let lo = 0;
+    let hi = buf.length;
+    let best: Buffer | null = null;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      try {
+        best = zlib.gunzipSync(buf.subarray(0, mid), {
+          finishFlush: zlib.constants.Z_SYNC_FLUSH,
+          maxOutputLength: maxBytes,
+        });
+        lo = mid;
+      } catch (err: any) {
+        if (err?.code === "ERR_BUFFER_TOO_LARGE") hi = mid - 1;
+        else lo = mid + 1;
+      }
+    }
+    return best ? best.subarray(0, maxBytes).toString("utf8") : "";
+  } catch (err) {
+    logger.debug(`episode gunzip truncated fallback failed: ${errText(err)}`);
+    return "";
   }
 }
 
@@ -286,45 +321,51 @@ function writeEpisodeRows(ctx: any, sessionId: string, rows: EpisodeLine[], now:
 }
 
 /**
- * agent_settled / session_shutdown：把暂存消息从 written 下标往后增量落盘。
- * 不受 isPaused() / LIVING_MEMORY_EXTRACT=0 影响；episodeDays <= 0 直接不写；异常只记一行 activity.log。
+ * agent_settled / session_shutdown：把暂存的本轮消息增量落盘（event.messages 就是本轮增量）。
+ * 同批重复冲（agent_settled 后又 session_shutdown）按批次指纹去重。
+ * 不受 isPaused() / LIVING_MEMORY_EXTRACT=0 影响；episodeDays <= 0 或无效会话不写；
+ * opts.final 时无论是否提前返回都无条件清空暂存与指纹表项；异常只记一行 activity.log。
  */
 export function flushEpisodes(ctx: any, opts: { final?: boolean } = {}): void {
-  if (!(refreshConfig().episodeDays > 0)) return;
   const sessionId = sessionIdOf(ctx);
-  if (!sessionId) return;
-  const msgs = pendingMessages;
-  const prev = writtenBySession.get(sessionId) ?? 0;
-  const start = prev > msgs.length ? 0 : prev;
-  if (start >= msgs.length) {
-    writtenBySession.set(sessionId, msgs.length);
-    return;
-  }
-  const now = clock.now();
-  const ts = new Date(now).toISOString();
-  const rows: EpisodeLine[] = [];
-  for (let i = start; i < msgs.length; i++) {
-    const m = msgs[i];
-    const role = m?.role;
-    if (role !== "user" && role !== "assistant") continue;
-    const text = textOf(m).trim();
-    if (!text) continue;
-    rows.push({ ts, role, text: truncateEpisodeText(text) });
-  }
   try {
-    if (rows.length) writeEpisodeRows(ctx, sessionId, rows, now);
-    writtenBySession.set(sessionId, msgs.length);
-  } catch (err) {
-    logger.activity(`episode write failed session=${sessionId} err=${errText(err)}`);
-  }
-  if (opts.final) {
-    pendingMessages = [];
-    writtenBySession.delete(sessionId);
+    if (!(refreshConfig().episodeDays > 0)) return;
+    if (!sessionId) return;
+    const msgs = pendingMessages;
+    const now = clock.now();
+    const ts = new Date(now).toISOString();
+    const rows: EpisodeLine[] = [];
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      const role = m?.role;
+      if (role !== "user" && role !== "assistant") continue;
+      const text = textOf(m).trim();
+      if (!text) continue;
+      rows.push({ ts, role, text: truncateEpisodeText(text) });
+    }
+    if (!rows.length) return;
+    const fingerprint = batchFingerprint(rows);
+    if (flushedFingerprintBySession.get(sessionId) === fingerprint) return;
+    try {
+      writeEpisodeRows(ctx, sessionId, rows, now);
+      flushedFingerprintBySession.set(sessionId, fingerprint);
+    } catch (err) {
+      logger.activity(`episode write failed session=${sessionId} err=${errText(err)}`);
+    }
+  } finally {
+    if (opts.final) {
+      pendingMessages = [];
+      if (sessionId) flushedFingerprintBySession.delete(sessionId);
+    }
   }
 }
 
 function buildIndex(): EpisodeIndex {
   const files = enumerateEpisodeFiles();
+  if (!files.length) {
+    // 空库：不创建 STORE 目录、不落 episode-index.json；下次有文件时再懒建
+    return { v: INDEX_VERSION, docs: [], inv: {} };
+  }
   const metaByDir = new Map<string, EpisodeMetaFile>();
   const docs: EpisodeIndexDoc[] = [];
   const inv: Record<string, number[]> = {};
@@ -340,7 +381,11 @@ function buildIndex(): EpisodeIndex {
       continue;
     }
     const rows = readEpisodeRows(f.abs, MAX_DECOMPRESS_BYTES);
-    if (!rows) continue;
+    if (!rows) {
+      // 不可读文件占位：保持 docs 与文件集合一一对应，索引可收敛而不再每次检索重建
+      docs.push({ path: f.rel, session, scope: scopeFromCwd(cwd), ts: "", ntok: 0, mtime });
+      continue;
+    }
     const toks = new Set<string>();
     let lastTs = "";
     for (const r of rows) {
@@ -394,28 +439,30 @@ function loadIndex(): EpisodeIndex | null {
 function removeDocsFromIndex(relPaths: Set<string>): void {
   if (!relPaths.size || !fs.existsSync(EPISODE_INDEX_FILE)) return;
   try {
-    const raw = JSON.parse(fs.readFileSync(EPISODE_INDEX_FILE, "utf8"));
-    if (!raw || raw.v !== INDEX_VERSION || !Array.isArray(raw.docs) || !raw.inv || typeof raw.inv !== "object") return;
-    const keep: EpisodeIndexDoc[] = [];
-    const map = new Map<number, number>();
-    raw.docs.forEach((d: EpisodeIndexDoc, oldIdx: number) => {
-      if (d && typeof d.path === "string" && !relPaths.has(d.path)) {
-        map.set(oldIdx, keep.length);
-        keep.push(d);
+    withFileLockSync(EPISODE_INDEX_FILE, () => {
+      const raw = JSON.parse(fs.readFileSync(EPISODE_INDEX_FILE, "utf8"));
+      if (!raw || raw.v !== INDEX_VERSION || !Array.isArray(raw.docs) || !raw.inv || typeof raw.inv !== "object") return;
+      const keep: EpisodeIndexDoc[] = [];
+      const map = new Map<number, number>();
+      raw.docs.forEach((d: EpisodeIndexDoc, oldIdx: number) => {
+        if (d && typeof d.path === "string" && !relPaths.has(d.path)) {
+          map.set(oldIdx, keep.length);
+          keep.push(d);
+        }
+      });
+      if (keep.length === raw.docs.length) return;
+      const inv: Record<string, number[]> = {};
+      for (const [tok, idxs] of Object.entries(raw.inv)) {
+        if (!Array.isArray(idxs)) continue;
+        const next: number[] = [];
+        for (const old of idxs) {
+          const ni = map.get(Number(old));
+          if (ni !== undefined) next.push(ni);
+        }
+        if (next.length) inv[tok] = next;
       }
+      writeAtomicPrivate(EPISODE_INDEX_FILE, `${JSON.stringify({ v: INDEX_VERSION, docs: keep, inv })}\n`);
     });
-    if (keep.length === raw.docs.length) return;
-    const inv: Record<string, number[]> = {};
-    for (const [tok, idxs] of Object.entries(raw.inv)) {
-      if (!Array.isArray(idxs)) continue;
-      const next: number[] = [];
-      for (const old of idxs) {
-        const ni = map.get(Number(old));
-        if (ni !== undefined) next.push(ni);
-      }
-      if (next.length) inv[tok] = next;
-    }
-    writeAtomicPrivate(EPISODE_INDEX_FILE, `${JSON.stringify({ v: INDEX_VERSION, docs: keep, inv })}\n`);
   } catch {
     /* 派生索引损坏：留给下次检索整表重建 */
   }
@@ -438,6 +485,16 @@ function snippetOf(text: string): string {
  */
 export function searchEpisodes(query: string, opts: EpisodeSearchOptions = {}): string {
   const cfgNow = refreshConfig();
+  if (opts.days !== undefined) {
+    const daysRaw = Number(opts.days);
+    if (!Number.isFinite(daysRaw) || daysRaw <= 0)
+      return `source=episodes 的 days 必须是 > 0 的数字（当前 ${String(opts.days)}；不传表示不额外限窗）。`;
+  }
+  if (opts.limit !== undefined) {
+    const limitRaw = Number(opts.limit);
+    if (!Number.isFinite(limitRaw) || limitRaw <= 0)
+      return `source=episodes 的 limit 必须是 > 0 的数字（当前 ${String(opts.limit)}；默认 ${DEFAULT_LIMIT}，上限 ${MAX_LIMIT}）。`;
+  }
   if (!(cfgNow.episodeDays > 0)) return "无命中";
   const q = String(query ?? "").trim();
   if (!q) return "无命中";
@@ -452,8 +509,7 @@ export function searchEpisodes(query: string, opts: EpisodeSearchOptions = {}): 
 
   const now = clock.now();
   const retentionMs = cfgNow.episodeDays * DAY_MS;
-  const days = Number(opts.days);
-  const windowMs = Number.isFinite(days) && days > 0 ? days * DAY_MS : null;
+  const windowMs = opts.days !== undefined ? Number(opts.days) * DAY_MS : null;
   const candidates = [...candSet]
     .map((i) => index.docs[i])
     .filter((d) => visibleForCwd(d.scope, opts.cwd))
@@ -502,18 +558,30 @@ export function searchEpisodes(query: string, opts: EpisodeSearchOptions = {}): 
   }
   if (!hits.length) return "无命中";
   hits.sort((a, b) => b.score - a.score || (Date.parse(b.ts) || 0) - (Date.parse(a.ts) || 0));
-  const limitRaw = Number(opts.limit);
-  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(MAX_LIMIT, Math.floor(limitRaw)) : DEFAULT_LIMIT;
-  return hits
+  const limit = opts.limit !== undefined ? Math.max(1, Math.min(MAX_LIMIT, Math.floor(Number(opts.limit)))) : DEFAULT_LIMIT;
+  const lines = hits
+    .filter((h) => formatEpisodeDate(h.ts) !== "")
     .slice(0, limit)
-    .map((h) => `${formatEpisodeDate(h.ts)} ${h.session.slice(0, 8)} ${snippetOf(h.text)}`)
-    .join("\n");
+    .map((h) => `${formatEpisodeDate(h.ts)} ${h.session.slice(0, 8)} ${snippetOf(h.text)}`);
+  return lines.length ? lines.join("\n") : "无命中";
 }
 
 /**
  * 保留期清理：按 meta.json.updated_at 判老，删整文件 + 清 meta 条目 + 清索引对应 doc。
  * dry=true 只列；真的删了才记 `episode prune n=N`（N=0 不记）。
  */
+/** 读—改—写 meta.json 并持目录级锁；mutate 返回 true 才写盘 */
+function updateMetaLocked(metaPath: string, mutate: (meta: EpisodeMetaFile) => boolean): void {
+  try {
+    withFileLockSync(metaPath, () => {
+      const meta = readMeta(metaPath);
+      if (mutate(meta)) writeAtomicPrivate(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
+    });
+  } catch {
+    /* meta 清不掉：文件已删，下次检索/清理再收敛 */
+  }
+}
+
 export function pruneEpisodes(days: number, dry: boolean): string {
   const d = Number(days);
   if (!Number.isFinite(d) || d <= 0) return `episode_prune 跳过：days 必须 > 0（当前 ${days}；0 表示关闭归档）。`;
@@ -543,21 +611,16 @@ export function pruneEpisodes(days: number, dry: boolean): string {
       }
       for (const [dir, arr] of byDir) {
         const metaPath = path.join(dir, "meta.json");
-        const meta = readMeta(metaPath);
-        let changed = false;
-        for (const p of arr) {
-          if (meta[p.sessionId]) {
-            delete meta[p.sessionId];
-            changed = true;
+        updateMetaLocked(metaPath, (meta) => {
+          let changed = false;
+          for (const p of arr) {
+            if (meta[p.sessionId]) {
+              delete meta[p.sessionId];
+              changed = true;
+            }
           }
-        }
-        if (changed) {
-          try {
-            writeAtomicPrivate(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
-          } catch {
-            /* 清理失败留给下次 */
-          }
-        }
+          return changed;
+        });
       }
     }
     return `没有超过保留期（${d} 天）的会话归档（episode_prune）。`;
@@ -575,13 +638,21 @@ export function pruneEpisodes(days: number, dry: boolean): string {
       continue;
     }
     let allOk = true;
-    for (const rel of p.files) {
-      try {
-        fs.unlinkSync(path.join(EPISODES_DIR, rel));
-        deleted.push(rel);
-      } catch {
-        allOk = false;
-      }
+    // 与 writeEpisodeRows 共用同一把锁：捕获侧始终锁会话 base 路径（轮转写入也在同一锁内）
+    const baseLock = path.join(p.dir, `${p.sessionId}.jsonl.gz`);
+    try {
+      withFileLockSync(baseLock, () => {
+        for (const rel of p.files) {
+          try {
+            fs.unlinkSync(path.join(EPISODES_DIR, rel));
+            deleted.push(rel);
+          } catch {
+            allOk = false;
+          }
+        }
+      });
+    } catch {
+      allOk = false;
     }
     if (allOk) {
       const set = deletedByDir.get(p.dir) ?? new Set<string>();
@@ -591,21 +662,16 @@ export function pruneEpisodes(days: number, dry: boolean): string {
   }
   for (const [dir, sessions] of deletedByDir) {
     const metaPath = path.join(dir, "meta.json");
-    const meta = readMeta(metaPath);
-    let changed = false;
-    for (const sid of sessions) {
-      if (meta[sid]) {
-        delete meta[sid];
-        changed = true;
+    updateMetaLocked(metaPath, (meta) => {
+      let changed = false;
+      for (const sid of sessions) {
+        if (meta[sid]) {
+          delete meta[sid];
+          changed = true;
+        }
       }
-    }
-    if (changed) {
-      try {
-        writeAtomicPrivate(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
-      } catch {
-        /* meta 清不掉：文件已删，下次检索/清理再收敛 */
-      }
-    }
+      return changed;
+    });
   }
   removeDocsFromIndex(new Set(deleted));
   if (deleted.length > 0) logger.activity(`episode prune n=${deleted.length}`);

@@ -166,7 +166,7 @@ import 计划（dry_run=true，未写入）
 
 必须跑的命令：
 
-- `bun tests/run.ts`（684/684 全绿）；
+- `bun tests/run.ts`（703/703 全绿）；
 - `bun benchmarks/run.ts`（召回基准不退化，`brief_chars_mean` / `注入字符` 不涨）；
 - `bun run typecheck`（`tsc --noEmit`）。
 

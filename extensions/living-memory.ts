@@ -342,8 +342,8 @@ export default function (pi: ExtensionAPI) {
       text_contains: Type.Optional(Type.String()),
       due: Type.Optional(Type.Boolean({ description: "true=只看活动且今天已到期/待复核" })),
       list: Type.Optional(Type.Boolean({ description: "true=精简列表（只回 id/kind/status/subject，不返回标题与正文），浏览巡检用" })),
-      limit: Type.Optional(Type.Number({ description: "source=episodes 可选：最多返回多少条消息片段，默认 5，上限 20；其它检索面含义见各 source" })),
-      days: Type.Optional(Type.Number({ description: "source=episodes 可选：只查最近 N 天内的会话原文" })),
+      limit: Type.Optional(Type.Number({ description: "source=episodes 可选：最多返回多少条消息片段，必须 > 0（默认 5，上限 20，>20 夹到 20）；其它检索面含义见各 source" })),
+      days: Type.Optional(Type.Number({ description: "source=episodes 可选：只查最近 N 天内的会话原文，必须 > 0（不传表示不额外限窗）" })),
     }),
     execute: toolExecute(async (_toolCallId: string, p: any, _sig: any, _upd: any, ctx: any) => {
       const src: string = p.source || "entries";
@@ -369,11 +369,7 @@ export default function (pi: ExtensionAPI) {
           content: [
             {
               type: "text",
-              text: searchEpisodes(q, {
-                cwd: ctx?.cwd,
-                days: Number.isFinite(days) ? days : undefined,
-                limit: Number.isFinite(limit) ? limit : undefined,
-              }),
+              text: searchEpisodes(q, { cwd: ctx?.cwd, days, limit }),
             },
           ],
         };
@@ -469,6 +465,22 @@ export default function (pi: ExtensionAPI) {
         else sm = lockedSummaryUpdate(p.match, p.body ?? "");
         return { content: [{ type: "text", text: sm }] };
       }
+      // 只读 export 不被暂停拦住（不写库）；import / episode_prune / backup 等写操作仍在下面拦
+      if (p.action === "export")
+        return {
+          content: [
+            {
+              type: "text",
+              text: exportBundle(p.file, {
+                includeExpired: !!p.include_expired,
+                includeSuperseded: !!p.include_superseded,
+                includeDocs: !!p.include_docs,
+              }),
+            },
+          ],
+        };
+      if (isPaused() && !["delete", "restore"].includes(p.action))
+        return { content: [{ type: "text", text: "living memory 已被 /memory off 暂停——治理写操作不可用（delete 与只读 export 除外）。" }] };
       if (p.action === "episode_prune") {
         const cfgNow = refreshConfig();
         const days = p.days === undefined ? cfgNow.episodeDays : Number(p.days);
@@ -481,8 +493,6 @@ export default function (pi: ExtensionAPI) {
           ],
         };
       }
-      if (isPaused() && !["delete", "restore"].includes(p.action))
-        return { content: [{ type: "text", text: "living memory 已被 /memory off 暂停——治理写操作不可用（delete 除外）。" }] };
       if (p.action === "style_scan")
         return { content: [{ type: "text", text: opStyleScan(Number(p.match ?? 30) || 30) }] };
       if (p.action === "restore") {
@@ -538,19 +548,6 @@ export default function (pi: ExtensionAPI) {
           ],
         };
       }
-      if (p.action === "export")
-        return {
-          content: [
-            {
-              type: "text",
-              text: exportBundle(p.file, {
-                includeExpired: !!p.include_expired,
-                includeSuperseded: !!p.include_superseded,
-                includeDocs: !!p.include_docs,
-              }),
-            },
-          ],
-        };
       if (p.action === "import")
         return {
           content: [

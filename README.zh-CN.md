@@ -61,6 +61,7 @@ pi install /path/to/pi-living-memory
 ├── recovery/           每次写入前的上一版，按天轮转
 ├── activity.log        写操作审计（remember / 治理 / 待办 / 自动清理）
 ├── usage.log           召回使用台账（`recall <id> …`，命中真进简报才写；只作续期信号）
+├── import-conflicts.jsonl 导入冲突台账（同 id 不同 body / 文档冲突；`source=lint` 顶部显示）
 └── archive/            旧 MEMORY.md / SCRATCHPAD.md / daily 快照（只读，可 qmd 检索）
 ```
 
@@ -144,7 +145,7 @@ pi install /path/to/pi-living-memory
 |---|---|---|
 | `LIVING_MEMORY_BRIEF` | 开 | `0` 完全不注入简报 |
 | `LIVING_MEMORY_BRIEF_MAX_CHARS` | 2400 | 简报字符上限 |
-| `LIVING_MEMORY_TODO_DIGEST_CHARS` | 400 | 简报里待办摘录的字符预算 |
+| `LIVING_MEMORY_TODO_DIGEST_CHARS` | 70 | 简报里待办摘录的字符预算 |
 | `LIVING_MEMORY_EXTRACT` | 开 | `0` 关掉自动抽取 |
 | `LIVING_MEMORY_EXTRACT_MODEL` | 宿主默认模型 | 抽取用的模型 |
 | `LIVING_MEMORY_EXTRACT_TIMEOUT_MS` | 见源码 | 抽取超时 |
@@ -166,9 +167,9 @@ pi install /path/to/pi-living-memory
 | `LIVING_MEMORY_START_HINTS` | 开 | `0` 关闭开屏提示（只读播报：可归档到期条目/已完成待办、7 日内到期待办、画像 30 天未归纳、抽取失败、召回信号不足 7 天、上次备份距今天数、summary 小节超限）与常驻 widget（`长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`）；设 `0` 时清空 widget；文案在 `LANG`/`LC_ALL`/`LC_MESSAGES` 以 `en` 开头时为英文，默认中文 |
 | `LIVING_MEMORY_LANG` | 跟随 locale | 强制开屏提示/widget 文案语言：`zh` 或 `en`（优先于 `LANG`/`LC_ALL`/`LC_MESSAGES`；非法值回落 locale） |
 | `LIVING_MEMORY_QMD` | 自动探测 | archive 快照检索用的 qmd 可执行文件 |
-| `LIVING_MEMORY_QMD_TIMEOUT_MS` | 60000 | qmd 调用超时 |
+| `LIVING_MEMORY_QMD_TIMEOUT_MS` | 30000 | qmd 调用超时 |
 | `LIVING_MEMORY_DEBUG` | 关 | `1` 输出抽取/内部调试日志 |
-| `LIVING_MEMORY_ACTIVITY_MAX` | 500 | activity.log 轮转前的行数上限 |
+| `LIVING_MEMORY_ACTIVITY_MAX` | 1000000 | activity.log 轮转阈值（字节） |
 | `LIVING_MEMORY_RECALL` | 开 | `0` 关掉简报尾部的按问题召回段 |
 | `LIVING_MEMORY_RECALL_MAX_ROWS` | 20000 | 召回 BM25 最多打分的索引行数（超限退化为只用 subject 词元） |
 | `LIVING_MEMORY_RECALL_2L` | `ai,ci,pr,ui,db,ss` | 2 字母 ASCII 白名单（技术缩写仍进索引/查询），逗号分隔 |
@@ -180,7 +181,7 @@ pi install /path/to/pi-living-memory
 ## 按问题召回
 
 简报每轮会按**本轮用户消息**在索引行上跑一次 BM25，只补 3 条未进分档的相关条目，附在简报末尾：`· 召回（按本轮提问）：[subject](id 前 8 位) · …`。
-索引行带 `toks`（v=3 格式：中文 bigram + ASCII 整词，后者只留长度 ≥3，外加 `ai/ci/pr/ui/db/ss` 六个 2 字母技术缩写白名单，可用 `LIVING_MEMORY_RECALL_2L` 覆盖），召回阶段不读正文；命中后仍按 id 用 `living_memory` 取全文。
+索引行带 `toks`（v=5 格式：中文 bigram + ASCII 整词，后者只留长度 ≥3，外加 `ai/ci/pr/ui/db/ss` 六个 2 字母技术缩写白名单，可用 `LIVING_MEMORY_RECALL_2L` 覆盖），召回阶段不读正文；命中后仍按 id 用 `living_memory` 取全文。
 打分前先过滤中文高频词元（`df/N > 8%`，如 用户/域名/发布/英文；语料 <20 条不启用），并要求至少 2 个有效词元命中；只命中 1 个时仅放行 ASCII 专名（`idf ≥ 3.8`，如 staging/tauri）。ASCII 整词豁免高频闸门——npm/2fa 这类技术标识符出现再多也仍有区分度。
 `LIVING_MEMORY_RECALL=0` 关闭；`LIVING_MEMORY_RECALL_MAX_ROWS` 限制参与打分的行数。
 零命中的 `source=entries` 查询会追加到 `miss.log`（保留 200 行），`LIVING_MEMORY_MISS_LOG=0` 关闭。
@@ -227,7 +228,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（112 用例 / 684 断言，约 5s）
+bun tests/run.ts            # 全部（112 用例 / 703 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

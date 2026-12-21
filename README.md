@@ -37,7 +37,7 @@ sends the tail of each conversation to *your own* model provider for memory extr
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 112 cases, 684 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 112 cases, 703 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -89,6 +89,8 @@ Code and data are separate: upgrading the extension never touches memory.
 |-- index.json              derived entries index (format version v; rebuilt when entries expire or are deleted, no data loss)
 |-- summary-index.json      section index for summary.md
 |-- todo-index.json         derived index for todo.md
+|-- episodes/               session transcript archive (YYYY/MM/<sessionId>.jsonl.gz, read-only, on by default, kept 90 days)
+|-- episode-index.json      derived episode search index (rebuildable, not a source of truth)
 |-- miss.log                zero-hit log (last 200 queries, used to fill memory gaps)
 |-- extract-failures.jsonl  extraction failure ledger (last 50)
 |-- expired/                entries moved out by purge (index file + body)
@@ -187,7 +189,7 @@ The red lines never move: no automatic `confirm`, no automatic handling of `rela
 | --- | --- | --- |
 | `LIVING_MEMORY_BRIEF` | on | `0` disables brief injection entirely |
 | `LIVING_MEMORY_BRIEF_MAX_CHARS` | 2400 | hard cap on brief length |
-| `LIVING_MEMORY_TODO_DIGEST_CHARS` | 400 | character budget for each todo excerpt in the brief |
+| `LIVING_MEMORY_TODO_DIGEST_CHARS` | 70 | character budget for each todo excerpt in the brief |
 | `LIVING_MEMORY_EXTRACT` | on | `0` disables automatic extraction |
 | `LIVING_MEMORY_EXTRACT_MODEL` | host default model | model used for extraction (`provider/model-id`) |
 | `LIVING_MEMORY_EXTRACT_TIMEOUT_MS` | see source | extraction timeout |
@@ -210,9 +212,9 @@ The red lines never move: no automatic `confirm`, no automatic handling of `rela
 | `LIVING_MEMORY_START_HINTS` | on | `0` disables session-start read-only hints (archivable due entries / completed todos, overdue todos, profile not summarized for 30 days, extraction failures, weak recall signal, backup age, summary sections over the limit) and the persistent widget (`长期记忆：N 条到期待复核 · M 条推断待确认 → /memory`); `0` clears the widget; copy is English when `LANG`/`LC_ALL`/`LC_MESSAGES` starts with `en`, Chinese by default |
 | `LIVING_MEMORY_LANG` | follows locale | force session-start hint/widget language: `zh` or `en` (overrides `LANG`/`LC_ALL`/`LC_MESSAGES`; invalid values fall back to the locale) |
 | `LIVING_MEMORY_QMD` | auto-detected | qmd executable used for archive snapshot search |
-| `LIVING_MEMORY_QMD_TIMEOUT_MS` | 60000 | qmd call timeout |
+| `LIVING_MEMORY_QMD_TIMEOUT_MS` | 30000 | qmd call timeout |
 | `LIVING_MEMORY_DEBUG` | off | `1` writes extraction and internal debug logs |
-| `LIVING_MEMORY_ACTIVITY_MAX` | 500 | line limit for `activity.log` before rotation |
+| `LIVING_MEMORY_ACTIVITY_MAX` | 1000000 | size threshold in bytes for rotating `activity.log` |
 | `LIVING_MEMORY_RECALL` | on | `0` disables the recall section at the end of the brief |
 | `LIVING_MEMORY_RECALL_MAX_ROWS` | 20000 | maximum index rows scored by BM25 (above that, subject tokens only) |
 | `LIVING_MEMORY_RECALL_2L` | `ai,ci,pr,ui,db,ss` | comma-separated 2-letter ASCII whitelist kept in the index and in queries |
@@ -229,7 +231,7 @@ Each turn the brief runs BM25 over the index rows using **this turn's user messa
 · 召回（按本轮提问）：[subject](first 8 chars of id) · ...
 ```
 
-Index rows carry `toks` (v=3 format: Chinese bigrams + ASCII whole words, the latter only when length >= 3, plus the six 2-letter technical abbreviations `ai/ci/pr/ui/db/ss`, override with `LIVING_MEMORY_RECALL_2L`). Recall never reads bodies; after a hit the full text is fetched by id with `living_memory`.
+Index rows carry `toks` (v=5 format: Chinese bigrams + ASCII whole words, the latter only when length >= 3, plus the six 2-letter technical abbreviations `ai/ci/pr/ui/db/ss`, override with `LIVING_MEMORY_RECALL_2L`). Recall never reads bodies; after a hit the full text is fetched by id with `living_memory`.
 
 Before scoring it filters high-frequency Chinese tokens (`df/N > 8%`; disabled below 20 entries) and requires at least 2 valid token hits; with only 1 hit, only ASCII proper nouns pass (`idf >= 3.8`, e.g. staging/tauri). ASCII whole words bypass the frequency gate, so technical identifiers such as npm/2fa stay discriminative however often they appear.
 
@@ -279,7 +281,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (112 cases / 684 assertions, about 5s)
+bun tests/run.ts            # all (112 cases / 703 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

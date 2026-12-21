@@ -46,7 +46,7 @@ let total = 0;
 let failed = 0;
 const failures: string[] = [];
 
-// 纯函数断言不依赖 STORE，不必逐个子进程；先换临时 HOME 再加载 src（paths.ts 顶层 healLegacyNames 只在临时目录空转）
+// 纯函数断言不依赖 STORE，不必逐个子进程；先换临时 HOME 再加载 src（paths.ts 顶层零 IO）
 const originalHome = process.env.HOME;
 const pureHome = fs.mkdtempSync(path.join(os.tmpdir(), "lmtest-pure-"));
 process.env.HOME = pureHome;

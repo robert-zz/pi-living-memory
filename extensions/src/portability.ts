@@ -10,12 +10,14 @@ import { clock, logger } from "./config";
 import { ACTIVE, validateManifest, type Entry, type Meta } from "./manifest";
 import {
   ENTRIES_DIR,
+  EXPIRED_DIR,
   IMPORT_CONFLICTS_FILE,
   PROFILE_FILE,
   RECOVERY_DIR,
   STORE,
   SUMMARY_FILE,
   TODO_FILE,
+  entryPath,
   withFileLockSync,
   writeAtomic,
 } from "./paths";
@@ -161,6 +163,8 @@ function parseBundle(text: string): { ok: true; bundle: ParsedBundle } | { ok: f
       if (!meta) return { ok: false, error: `bundle 第 ${lineNo} 行 entry 的 meta 不是对象` };
       if (meta.id && meta.id !== id)
         return { ok: false, error: `bundle 第 ${lineNo} 行 entry 的 id="${id}" 与 meta.id="${meta.id}" 不一致` };
+      // 行级 id 是必填主键：meta.id 缺失时补齐，有值且不一致仍报错
+      if (!meta.id) meta.id = id;
       if (typeof parsed.body !== "string") return { ok: false, error: `bundle 第 ${lineNo} 行 entry 缺少 body（应为字符串）` };
       entries.push({ kind: "entry", id, meta, body: parsed.body });
     } else if (parsed.kind === "doc") {
@@ -276,6 +280,7 @@ function runPlan(target: string, bundle: ParsedBundle, opts: ImportOptions, dryR
   let conflicts = 0;
   let invalid = 0;
   const invalidDetails: string[] = [];
+  const unparsedLocal: string[] = [];
   const deletedConflictIds: string[] = [];
   const conflictRows: ConflictRow[] = [];
   const toWrite: Array<{ item: BundleEntry; archived: boolean }> = [];
@@ -306,6 +311,19 @@ function runPlan(target: string, bundle: ParsedBundle, opts: ImportOptions, dryR
         local_status: hit.where === "recovery" ? "deleted" : (hit.meta.status ?? "").trim() || hit.where,
         remote_body_preview: preview(item.body),
         local_body_preview: preview(hit.body),
+      });
+      continue;
+    }
+    // 本地已有同 id 文件但 index/expired 解析不进 localSnapshot（坏 frontmatter / 不可读）：按冲突处理，绝不覆盖
+    if (fs.existsSync(entryPath(item.id)) || fs.existsSync(path.join(EXPIRED_DIR, `${item.id}.md`))) {
+      conflicts++;
+      unparsedLocal.push(item.id);
+      conflictRows.push({
+        at,
+        id: item.id,
+        local_status: "unparsed",
+        remote_body_preview: preview(item.body),
+        local_body_preview: "",
       });
       continue;
     }
@@ -352,11 +370,12 @@ function runPlan(target: string, bundle: ParsedBundle, opts: ImportOptions, dryR
   }
 
   const dangling: string[] = [];
-  for (const w of toWrite) {
-    const targetId = (w.item.meta.superseded_by ?? "").trim();
+  // 悬空 superseded_by 检查对全部 bundle entry（含归档/被跳过项）跑，不只对待写入项
+  for (const item of bundle.entries) {
+    const targetId = (item.meta.superseded_by ?? "").trim();
     if (!targetId) continue;
     for (const ref of linkIds({ superseded_by: targetId })) {
-      if (!allIds.has(ref)) dangling.push(`${w.item.id} → ${ref}`);
+      if (!allIds.has(ref)) dangling.push(`${item.id} → ${ref}`);
     }
   }
 
@@ -377,6 +396,7 @@ function runPlan(target: string, bundle: ParsedBundle, opts: ImportOptions, dryR
   else lines.push(`文档：新增 ${docsAdded} / 跳过 ${docsSkipped} / 冲突 ${docsConflicts}`);
   if (invalidDetails.length) lines.push(`非法明细：${invalidDetails.join("；")}`);
   if (dangling.length) lines.push(`悬空引用 ${dangling.length} 处：${dangling.join("；")}`);
+  if (unparsedLocal.length) lines.push(`本地文件存在但无法解析 ${unparsedLocal.length} 条：${unparsedLocal.join("、")}（按冲突处理，未覆盖）`);
   if (deletedConflictIds.length) lines.push(`本地曾删除（recovery/ 有记录）的冲突 id：${deletedConflictIds.join("、")}`);
   if (dryRun) lines.push("冲突明细将在写入时记入 import-conflicts.jsonl，source=lint 查看；确认后用 dry_run=false 执行。");
   else lines.push("冲突明细写入 import-conflicts.jsonl，source=lint 查看；人工处理用 supersede 或删除本地后重导。");
