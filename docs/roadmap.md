@@ -28,7 +28,7 @@ flowchart LR
 | 高置信与证据驱动自动转正；relation / needs-confirm 永久排除 | ✅ |
 | 模块化拆分，依赖单向无环，模块顶层零 IO | ✅ |
 | npm 发布、GitHub Actions、包内 docs | ✅ |
-| 回归测试 101 用例 / 534 断言 | ✅ |
+| 回归测试 106 用例 / 617 断言 | ✅ |
 
 ## v0.2.x — 召回质量基线与工程补齐
 
@@ -123,7 +123,7 @@ event_at: 2026-11-10      # 事件实际发生时间
 - 触发/验收：现有条目与文档面答不出「当时过程/原文」类问题；验收要求 `bun tests/run.ts` 全绿、`bun benchmarks/run.ts` 的 brief 注入字符不涨；捕获失败只记 `activity.log` 一行，不影响主流程；`LIVING_MEMORY_EPISODE_DAYS`（默认 90，`0` 关闭捕获与归档）与显式 `action=episode_prune dry_run=true|false days=N`。
 - 设计：[docs/design/episodic-memory.md](design/episodic-memory.md)。
 
-### 5. 存储可配与导入/导出（设计见 docs/design/store-portability.md）
+### 5. 存储可配与导入/导出（已完成，设计见 docs/design/store-portability.md）
 
 - 目标：`LIVING_MEMORY_STORE` 把库根从硬编码 `~/.pi/agent/memory` 改为可配（所有派生路径、episodes、autopilot-day 与备份目录随 `STORE` 走，`TEST_HOME` 优先于它）；`living_memory_update action=export file=<path> [include_expired=false] [include_superseded=false]` 写单文件 JSONL bundle，`action=import file=<path> [dry_run=true]` 默认先出「新增 N / 跳过既有 M / 冲突 K」计划再写入。
 - `LIVING_MEMORY_STORE`：数据目录可配，支持多库隔离、迁移和测试。先统一路径访问并保留现有文件存储实现；**不提前抽象 SQLite/Postgres 多后端**，纯文本仍是事实源。它是可移植性能力，**不再是 npm 发布前置条件**；备份目录规则：默认库保持 `~/.pi/agent/memory-backups`，自定义库取 `<STORE 父目录>/<STORE 名>-backups`，并可用 `LIVING_MEMORY_BACKUP_DIR` 覆盖。

@@ -19,6 +19,7 @@ import { isDue } from "./time";
 import { entryStore } from "./stores/entry-store";
 import { dueState, parseTodoMeta, todoStore, type DueState } from "./stores/todo-store";
 import { summaryStore, type SummarySection } from "./stores/summary-store";
+import { countImportConflicts } from "./portability";
 
 /** 零命中日志（miss.log）保留行数：超过就只留最后 200 行 */
 const MISS_KEEP = 200;
@@ -377,6 +378,8 @@ export function renderLint(): string {
   const act = entryStore.listFull().filter((e) => ACTIVE.has(e.meta.status));
   const hits = findConflicts();
   const issues = scanManifestIssues();
+  const importConflicts = countImportConflicts();
+  const importLine = importConflicts ? `导入冲突 ${importConflicts} 条，待人工裁决\n` : "";
   const head = `冲突自检：活动 ${act.length} 条，检出 ${hits.length} 组候选`;
   const conflicts = hits.length
     ? `${head}\n${hits
@@ -391,7 +394,7 @@ export function renderLint(): string {
         })
         .join("\n")}`
     : `${head}（无同主体重复、无正文近似）。`;
-  return `${conflicts}\n\n${renderManifestIssues(issues)}`;
+  return `${importLine}${conflicts}\n\n${renderManifestIssues(issues)}`;
 }
 
 /** 分流审计：entries 里像工程实况的 / summary 里像长期事实的，各给建议 */

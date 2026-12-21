@@ -118,6 +118,7 @@ export function validateManifest(meta: Meta, opts: { file?: string; requireId?: 
     const n = Number(conf);
     if (!Number.isFinite(n) || n < 0 || n > 1) add("confidence", `confidence="${conf}" 不是 0-1 的数字`, "error");
   }
+  // harness 是可选审计字段（旧条目缺失、未知值都不报）：不参与 kind/status/日期/scope 等语义校验
 
   return issues;
 }

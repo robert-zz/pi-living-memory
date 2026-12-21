@@ -11,14 +11,14 @@ cost stays flat as the library grows.
 
 **Install** - `pi install npm:pi-living-memory`, or `git:` / a local path.
 
-**Store** - everything lives in `~/.pi/agent/memory/`: `entries/`, `todo.md`, `summary.md`,
+**Store** - everything lives in `~/.pi/agent/memory/` (override with `LIVING_MEMORY_STORE`; backups go to `~/.pi/agent/memory-backups/`, or `<STORE parent>/<STORE name>-backups` for a custom store, unless `LIVING_MEMORY_BACKUP_DIR` is set): `entries/`, `todo.md`, `summary.md`,
 `profile.md`, the derived indexes `index.json`, `summary-index.json` and `todo-index.json`,
 plus `activity.log`, `recovery/`, `expired/`, and `archive/` when a qmd snapshot exists.
 
 **Tools** - `remember` writes; `living_memory` reads (`entries`, `todo`, `summary`, `archive`,
 `extract`); `living_memory_update` governs (`confirm`, `supersede`, `expire`, `restore`,
 `todo_*`, `summary_*`, `purge_expired`, `promote_scan`, `style_scan`, `auto_fact`,
-`profile_rebuild`).
+`profile_rebuild`, `export`, `import`).
 
 **Command** - `/memory` for the overview, or `pending`, `todo`, `review`, `profile`, `style`,
 `on` / `off`.
@@ -26,14 +26,14 @@ plus `activity.log`, `recovery/`, `expired/`, and `archive/` when a qmd snapshot
 **Environment** - `LIVING_MEMORY_AUTO_FACT` (0.85: inference becomes fact at or above),
 `LIVING_MEMORY_BRIEF_MAX_CHARS` (2400), `LIVING_MEMORY_EXTRACT`, `LIVING_MEMORY_AUTO_TRIAGE`,
 `LIVING_MEMORY_AUTO_EXPIRE`, `LIVING_MEMORY_AUTO_EXPIRE_DAYS` (30), `LIVING_MEMORY_PROFILE_BRIEF`,
-`LIVING_MEMORY_AUTO_FACT_EVIDENCE`.
+`LIVING_MEMORY_AUTO_FACT_EVIDENCE`, `LIVING_MEMORY_STORE`, `LIVING_MEMORY_BACKUP_DIR`.
 
 **Read this before installing** - the extension writes to `~/.pi/agent/memory/` and by default
 sends the tail of each conversation to *your own* model provider for memory extraction
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 101 cases, 534 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 106 cases, 617 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -90,6 +90,7 @@ Code and data are separate: upgrading the extension never touches memory.
 |-- recovery/               previous version before each write, rotated by day
 |-- activity.log            write audit (remember / governance / todos / auto cleanup)
 |-- usage.log               recall usage ledger (`recall <id> ...`, one line per brief injection; write-only signal)
+|-- import-conflicts.jsonl  import conflict ledger (same id with different body / doc conflict; shown at the top of `source=lint`)
 `-- archive/                old MEMORY.md / SCRATCHPAD.md / daily snapshots (read-only, qmd searchable)
 ```
 
@@ -118,7 +119,7 @@ Write one fact. Admission kinds: `preference` / `constraint` / `commitment` / `r
 
 ### `living_memory_update` (governance)
 
-`confirm` | `supersede` | `renew` | `expire` (without an id it selects a batch by `kind/scope/subject_contains`, `dry_run` by default) | `delete` | `restore` | `todo_done` | `todo_undo` | `todo_add` | `todo_edit` | `todo_delete` | `todo_archive` | `summary_add` | `summary_update` | `summary_archive` (moves the oldest sections to the archive, keeps 60 by default) | `purge_expired` (dry_run by default) | `rotate_recovery` | `profile_rebuild` | `promote_scan` (read-only: ranks inference entries by composite score, `match` works as a limit) | `auto_fact` (manually runs A+B promotion and returns the list per class) | `backup` (tars the whole `memory/` into `~/.pi/agent/memory-backups/`, keeps 5 by default, `keep` accepts 1–20)
+`confirm` | `supersede` | `renew` | `expire` (without an id it selects a batch by `kind/scope/subject_contains`, `dry_run` by default) | `delete` | `restore` | `todo_done` | `todo_undo` | `todo_add` | `todo_edit` | `todo_delete` | `todo_archive` | `summary_add` | `summary_update` | `summary_archive` (moves the oldest sections to the archive, keeps 60 by default) | `purge_expired` (dry_run by default) | `rotate_recovery` | `profile_rebuild` | `promote_scan` (read-only: ranks inference entries by composite score, `match` works as a limit) | `auto_fact` (manually runs A+B promotion and returns the list per class) | `backup` (tars the whole `memory/` into `~/.pi/agent/memory-backups/`, keeps 5 by default, `keep` accepts 1–20) | `export` (writes a single-file JSONL bundle; `file` required, refuses to overwrite, parent dir must exist; `include_expired` / `include_superseded` / `include_docs` default off) | `import` (defaults to `dry_run=true` and a plan; dedupes by `id`, same body skipped, different body recorded in `import-conflicts.jsonl` for `source=lint`; `include_archive` / `include_docs` default off)
 
 ### Slash commands
 
@@ -144,6 +145,7 @@ Valid values:
 | `action_impact` | `advice-only` / `reminder` / `needs-confirm` (may be empty) |
 | `confidence` | finite number 0-1 (may be empty) |
 | `supersedes` / `evidence` / `source` etc. | optional, not validated |
+| `harness` | optional audit field: new `remember` entries write `pi`; old entries may omit it; never shown in the brief, indexed, or used for ranking |
 
 Why strict: an illegal date makes `ageDays` NaN, the purge rule "keep the last N days" stops working and the entry can be treated as purgeable; a misspelled `status` (say `explici`) keeps an entry **out of the brief and out of recall forever**, while the file still looks present.
 
@@ -209,6 +211,8 @@ The red lines never move: no automatic `confirm`, no automatic handling of `rela
 | `LIVING_MEMORY_RECALL_MAX_ROWS` | 20000 | maximum index rows scored by BM25 (above that, subject tokens only) |
 | `LIVING_MEMORY_RECALL_2L` | `ai,ci,pr,ui,db,ss` | comma-separated 2-letter ASCII whitelist kept in the index and in queries |
 | `LIVING_MEMORY_MISS_LOG` | on | `0` disables zero-hit logging to `miss.log` |
+| `LIVING_MEMORY_STORE` | `~/.pi/agent/memory` | store root; non-empty value is `path.resolve`d and all derived paths follow it; `TEST_HOME` takes precedence for test isolation |
+| `LIVING_MEMORY_BACKUP_DIR` | see description | backup directory override (non-empty → `path.resolve`); otherwise default store → `~/.pi/agent/memory-backups`, custom store → `<STORE parent>/<STORE name>-backups` |
 
 ## Recall by question
 
@@ -268,7 +272,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (101 cases / 534 assertions, about 5s)
+bun tests/run.ts            # all (106 cases / 617 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

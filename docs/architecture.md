@@ -51,7 +51,7 @@ flowchart TB
     end
   end
 
-  subgraph STORE["~/.pi/agent/memory（纯文本，可 cp -r 备份）"]
+  subgraph STORE["STORE（默认 ~/.pi/agent/memory，LIVING_MEMORY_STORE 可改；纯文本，可 cp -r 备份）"]
     E[entries/*.md]
     EX[expired/]
     SM[summary.md · summary-archive.md]
@@ -257,3 +257,4 @@ flowchart TD
 | 三个 JSON 索引 | 只是缓存，能删能重建，不进 git 也不怕丢 |
 | 不做向量库 | 语义召回对「事实型记忆」收益有限；关键词 + 元数据足够，且没有模型依赖 |
 | qmd 只读外挂 | 冷数据（旧 MEMORY/daily）不值得日常加载，需要时用外部检索器召回 |
+| 库根可配（`LIVING_MEMORY_STORE`） | 纯文本仍是唯一事实源，换目录即可多库隔离/迁移/测试；备份目录在库外（默认 `~/.pi/agent/memory-backups`，自定义库 `<STORE 父目录>/<STORE 名>-backups`，`LIVING_MEMORY_BACKUP_DIR` 可覆盖）；导出/导入走单文件 JSONL bundle（`extensions/src/portability.ts`，派生索引不导，导入后按目录戳重建；冲突只记 `import-conflicts.jsonl` 待人工） |

@@ -74,8 +74,12 @@ remember kind=preference subject=用户 代码风格 text="偏好简短回复，
 | `summary_archive` | 最老的小节移到 `summary-archive.md`（默认保留 60 节） |
 | `purge_expired` | `expired/` 里超 30 天的条目真正移出热库（默认 dry_run） |
 | `rotate_recovery` | `recovery/` 超 180 天的快照清理 |
-| `backup` | 把整个 `memory/` 打成 `tar.gz` 到 `~/.pi/agent/memory-backups/`，默认保留 5 份（`keep` 1–20），只清理同前缀旧备份；最近一次合法备份 ≥7 天时开屏提示「上次备份 N 天前」 |
+| `backup` | 把整个 `memory/` 打成 `tar.gz` 到 `~/.pi/agent/memory-backups/`（自定义库默认 `<STORE 父目录>/<STORE 名>-backups`，`LIVING_MEMORY_BACKUP_DIR` 可覆盖），默认保留 5 份（`keep` 1–20），只清理同前缀旧备份；最近一次合法备份 ≥7 天时开屏提示「上次备份 N 天前」 |
+| `export` | 写单文件 JSONL bundle（`file` 必填，拒绝覆盖既有文件，父目录不存在报错；默认只导活动条目，`include_expired` / `include_superseded` / `include_docs` 可按需打开；`file` 以 `.md` 结尾时提示 v1 只做 JSONL） |
+| `import` | 导入 JSONL bundle：默认 `dry_run=true` 只出「新增/跳过/冲突/非法」计划；按 `id` 去重，同 body 跳过，不同 body 记 `import-conflicts.jsonl` 不覆盖（`source=lint` 顶部显示「导入冲突 N 条，待人工裁决」）；`include_archive` / `include_docs` 默认关 |
 | `profile_rebuild` | 重算 `profile.md` 的统计块（幂等，无变化不写盘） |
+
+存储位置：`LIVING_MEMORY_STORE` 非空时用 `path.resolve(值)` 作库根（默认 `~/.pi/agent/memory`，`TEST_HOME` 优先于它）；备份目录默认 `~/.pi/agent/memory-backups`（自定义库为 `<STORE 父目录>/<STORE 名>-backups`），`LIVING_MEMORY_BACKUP_DIR` 非空时覆盖。
 
 ## 6. 日常三条动线
 

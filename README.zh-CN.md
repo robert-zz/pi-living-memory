@@ -63,6 +63,8 @@ pi install /path/to/pi-living-memory
 
 所有派生索引都靠 `目录 mtime + 文件数` 或 `mtime + size` 戳校验：外部手改或删除后自动重建，绝不作为事实源。
 
+库根可用 `LIVING_MEMORY_STORE` 覆盖（非空值 `path.resolve`，`TEST_HOME` 优先于它用于测试隔离）；所有派生路径随库根走。备份目录：默认库是 `~/.pi/agent/memory-backups/`，自定义库是 `<STORE 父目录>/<STORE 名>-backups`，`LIVING_MEMORY_BACKUP_DIR` 非空时覆盖。
+
 ## 工具面
 
 ### `remember`
@@ -86,7 +88,7 @@ pi install /path/to/pi-living-memory
 
 ### `living_memory_update`（治理）
 
-`confirm` · `supersede` · `renew` · `expire`（无 id 时按 `kind/scope/subject_contains` 批量选择，默认 dry_run）· `delete` · `restore` · `todo_done` · `todo_undo` · `todo_add` · `todo_edit` · `todo_delete` · `todo_archive` · `summary_add` · `summary_update` · `summary_archive`（把最老的小节移到归档，默认保留 60）· `purge_expired`（默认 dry_run）· `rotate_recovery` · `profile_rebuild` · `promote_scan`（只读：按复合分排序推断条目，`match` 可当 limit）· `auto_fact`（手动跑 A+B 自动转正并按类返回清单）· `backup`（把整个 `memory/` 打成 `tar.gz` 放到 `~/.pi/agent/memory-backups/`，默认保留 5 份，`keep` 可传 1–20）
+`confirm` · `supersede` · `renew` · `expire`（无 id 时按 `kind/scope/subject_contains` 批量选择，默认 dry_run）· `delete` · `restore` · `todo_done` · `todo_undo` · `todo_add` · `todo_edit` · `todo_delete` · `todo_archive` · `summary_add` · `summary_update` · `summary_archive`（把最老的小节移到归档，默认保留 60）· `purge_expired`（默认 dry_run）· `rotate_recovery` · `profile_rebuild` · `promote_scan`（只读：按复合分排序推断条目，`match` 可当 limit）· `auto_fact`（手动跑 A+B 自动转正并按类返回清单）· `backup`（把整个 `memory/` 打成 `tar.gz` 放到 `~/.pi/agent/memory-backups/`，默认保留 5 份，`keep` 可传 1–20）· `export`（写单文件 JSONL bundle；`file` 必填、拒绝覆盖、父目录不存在不创建；`include_expired` / `include_superseded` / `include_docs` 默认关）· `import`（默认 `dry_run=true` 出计划；按 `id` 去重，同 body 跳过，不同 body 记 `import-conflicts.jsonl` 供 `source=lint` 显示；`include_archive` / `include_docs` 默认关）
 
 ### 斜杠命令
 
@@ -112,6 +114,7 @@ pi install /path/to/pi-living-memory
 | `action_impact` | `advice-only` / `reminder` / `needs-confirm`（可空） |
 | `confidence` | 0–1 的有限数字（可空） |
 | `supersedes` / `evidence` / `source` 等 | 可空，不校验 |
+| `harness` | 可选审计字段：`remember` 新条目写 `pi`；旧条目可缺省；不进简报、不进索引、不参与排序 |
 
 为什么严格：非法日期会让 `ageDays` 变 `NaN`，purge 的「保留近 N 天」判断失效，条目可能被当作可清理；`status` 错拼（如 `explici`）会让条目**永远进不了简报与召回**，而文件看起来还在。
 
@@ -166,6 +169,8 @@ pi install /path/to/pi-living-memory
 | `LIVING_MEMORY_RECALL_MAX_ROWS` | 20000 | 召回 BM25 最多打分的索引行数（超限退化为只用 subject 词元） |
 | `LIVING_MEMORY_RECALL_2L` | `ai,ci,pr,ui,db,ss` | 2 字母 ASCII 白名单（技术缩写仍进索引/查询），逗号分隔 |
 | `LIVING_MEMORY_MISS_LOG` | 开 | `0` 关掉 `miss.log` 零命中记录 |
+| `LIVING_MEMORY_STORE` | `~/.pi/agent/memory` | 库根；非空时 `path.resolve(值)`，所有派生路径随它走；`TEST_HOME` 存在时优先于它（测试隔离） |
+| `LIVING_MEMORY_BACKUP_DIR` | 见说明 | 备份目录覆盖（非空时 `path.resolve(值)`）；未设时默认库用 `~/.pi/agent/memory-backups`，自定义库用 `<STORE 父目录>/<STORE 名>-backups` |
 
 ## 按问题召回
 
@@ -217,7 +222,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（101 用例 / 534 断言，约 5s）
+bun tests/run.ts            # 全部（106 用例 / 617 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

@@ -58,7 +58,7 @@ export interface EntryStore {
    * 写条目：写到它当前所在目录（entries/ 或 expired/），活动条目同步索引行。
    * strict=true（默认）时先 validateManifest，有 error 直接抛；strict=false 只 logger.warn，供生命周期操作处理历史遗留条目。
    */
-  put(e: Entry, opts?: { strict?: boolean }): void;
+  put(e: Entry, opts?: { strict?: boolean; archived?: boolean }): void;
   /** 删除条目：落 recovery 记录、移走 entries/ 或 expired/ 下的文件、同步索引行 */
   delete(e: Entry, note?: string): void;
   /**
@@ -142,7 +142,7 @@ class FileEntryStore implements EntryStore {
     return null;
   }
 
-  put(e: Entry, opts?: { strict?: boolean }): void {
+  put(e: Entry, opts?: { strict?: boolean; archived?: boolean }): void {
     const { meta, body } = e;
     const strict = opts?.strict ?? true;
     const issues = validateManifest(meta, { file: manifestFileLabel(meta.id ? entryPath(meta.id) : "") });
@@ -155,8 +155,8 @@ class FileEntryStore implements EntryStore {
     ensureDirs();
     const live = entryPath(meta.id);
     const cold = path.join(EXPIRED_DIR, `${meta.id}.md`);
-    const target = fs.existsSync(live) || !fs.existsSync(cold) ? live : cold;
-    const order = ["id", "kind", "status", "subject", "scope", "source", "obtained_at", "confirmed_at", "expires_at", "review_after", "confidence", "evidence", "action_impact", "supersedes", "superseded_by"];
+    const target = opts?.archived ? cold : fs.existsSync(live) || !fs.existsSync(cold) ? live : cold;
+    const order = ["id", "kind", "status", "subject", "scope", "source", "obtained_at", "confirmed_at", "expires_at", "review_after", "confidence", "evidence", "action_impact", "supersedes", "superseded_by", "harness"];
     const fm = order.map((k) => `${k}: ${meta[k] ?? ""}`).join("\n");
     writeAtomic(target, `---\n${fm}\n---\n${body.trim()}\n`);
     // 活动条目落盘即让全量缓存失效（原先由 writeAtomic 统一清；缓存归 store 后在这里清，口径等价）

@@ -1,6 +1,6 @@
 # 存储可配与导入/导出设计
 
-> 状态：未发布规划（0.3.6 之后，见 [roadmap](../roadmap.md)「下一版本（未发布）」第 5 节）。本文只定方案，不含实现；行号对应 HEAD `97ef68b`。
+> 状态：已实现（0.4.0，见 [roadmap](../roadmap.md)「下一版本（未发布）」第 5 节）。行号对应实现前的 HEAD `97ef68b`。
 
 ## 1. 目标
 
@@ -125,7 +125,7 @@ import 计划（dry_run=true，未写入）
 新增 12 / 跳过既有 5 / 冲突 2 / 非法 1
 文档：不导入（include_docs=false）
 悬空引用 1 处：20261201-abcd → 20261120-missing
-冲突明细写入 import-conflicts.jsonl，source=lint 查看；确认后用 dry_run=false 执行。
+冲突明细将在写入时记入 import-conflicts.jsonl，source=lint 查看；确认后用 dry_run=false 执行。
 ```
 
 ## 7. 可选 `harness` 字段
@@ -166,7 +166,7 @@ import 计划（dry_run=true，未写入）
 
 必须跑的命令：
 
-- `bun tests/run.ts`（534/534 + 新增全绿）；
+- `bun tests/run.ts`（617/617 全绿）；
 - `bun benchmarks/run.ts`（召回基准不退化，`brief_chars_mean` / `注入字符` 不涨）；
 - `bun run typecheck`（`tsc --noEmit`）。
 

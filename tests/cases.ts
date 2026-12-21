@@ -112,6 +112,11 @@ export const CASES: Meta[] = [
   { id: "auto-triage-default-on", title: "清理：AUTO_TRIAGE 默认开启，=0 才关", seed: "basic" },
   { id: "summary-add-cwd-fallback", title: "实况：summary_add 缺 project 时按 cwd 目录名建节", seed: "basic" },
   { id: "time-local-date", title: "时间：条目 id 与 YYYY-MM-DD 一律走本地日", seed: "basic" },
+  { id: "store-config", title: "存储：LIVING_MEMORY_STORE / TEST_HOME 优先级 / 备份目录三规则", seed: "empty" },
+  { id: "export-bundle", title: "导出：JSONL bundle 开关 / 不覆盖 / 不传 file 报错", seed: "basic" },
+  { id: "import-bundle", title: "导入：dry_run 计划 / 同 body 跳过 / 冲突台账 + lint", seed: "empty" },
+  { id: "import-archive-docs", title: "导入：归档与文档开关 / superseded 链取新 / 冲突不覆盖", seed: "basic" },
+  { id: "harness-field", title: "harness：remember 写 pi / 不进简报 / 旧条目仍合法", seed: "basic" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -123,6 +128,59 @@ const rawEntry = (home: string, file: string, text: string) => {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, file), text);
 };
+const rawExpired = (home: string, file: string, text: string) => {
+  const dir = path.join(mem(home), "expired");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, file), text);
+};
+
+/** 子进程跑一段 ESM（测试 STORE 加载期常量必须换进程；清掉继承的 TEST_HOME / LIVING_MEMORY_STORE / BACKUP_DIR） */
+const runBunEval = (script: string, extraEnv: Record<string, string | undefined>) => {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  for (const k of ["TEST_HOME", "LIVING_MEMORY_STORE", "LIVING_MEMORY_BACKUP_DIR", "LIVING_MEMORY_AUTO_TRIAGE", "LIVING_MEMORY_LANG", "LIVING_MEMORY_SRC"]) delete env[k];
+  for (const [k, v] of Object.entries(extraEnv)) {
+    if (v === undefined) delete env[k];
+    else env[k] = v;
+  }
+  const r = spawnSync(process.execPath, ["-e", script], {
+    encoding: "utf8",
+    env,
+    cwd: path.dirname(new URL(import.meta.url).pathname),
+  });
+  return { status: r.status ?? -1, out: String(r.stdout ?? ""), err: String(r.stderr ?? "") };
+};
+const underUrl = (rel: string) => new URL(`./under-test/${rel}`, import.meta.url).href;
+const jsonOut = (r: { out: string }) => {
+  const line = r.out.trim().split("\n").filter(Boolean).at(-1) ?? "{}";
+  try {
+    return JSON.parse(line);
+  } catch {
+    return { parse_error: line };
+  }
+};
+const bundleEntry = (id: string, body: string, extra: Record<string, string> = {}) => ({
+  kind: "entry",
+  id,
+  meta: {
+    id,
+    kind: "decision",
+    status: "explicit",
+    subject: `主体-${id}`,
+    scope: "global",
+    source: "bundle",
+    obtained_at: "2026-02-01T00:00:00.000Z",
+    confirmed_at: "2026-02-01T00:00:00.000Z",
+    expires_at: "",
+    review_after: "2027-01-01",
+    confidence: "",
+    action_impact: "advice-only",
+    supersedes: "",
+    superseded_by: "",
+    ...extra,
+  },
+  body,
+});
 
 const checks: Array<{ name: string; ok: boolean; detail?: string }> = [];
 const ok = (name: string, cond: any, detail?: any) => checks.push({ name, ok: !!cond, detail: detail === undefined ? undefined : String(detail) });
@@ -2489,6 +2547,351 @@ async function body(id: string, home: string) {
       await load(home, { LIVING_MEMORY_AUTO_TRIAGE: "0" });
       const cleaned2 = autoTriage("session_start");
       ok("LIVING_MEMORY_AUTO_TRIAGE=0 → 不过期", cleaned2.length === 0 && exists(home, `entries/${Y}.md`), JSON.stringify(cleaned2));
+      return;
+    }
+    case "store-config": {
+      // A. 自定义 LIVING_MEMORY_STORE 全路径落盘 + 默认目录不生成文件 + 备份目录规则 2
+      const freshHome = path.join(home, "fresh-home");
+      fs.mkdirSync(freshHome, { recursive: true });
+      const customParent = path.join(home, "custom-box");
+      const customStore = path.join(customParent, "mem");
+      fs.mkdirSync(customStore, { recursive: true });
+      fs.writeFileSync(path.join(customStore, "todo.md"), "# todo\n\n## 默认待办\n\n- [ ] 占位\n");
+      fs.writeFileSync(path.join(customStore, "summary.md"), "# summary\n");
+      const fullScript = `
+        const P = await import(${JSON.stringify(underUrl("src/paths.ts"))});
+        const U = await import(${JSON.stringify(underUrl("src/usage.ts"))});
+        const B = await import(${JSON.stringify(underUrl("src/backup.ts"))});
+        const { load, mkCtx, out } = await import(${JSON.stringify(new URL("./harness.ts", import.meta.url).href)});
+        const X = await load(process.env.HOME, { LIVING_MEMORY_AUTO_TRIAGE: "0", LIVING_MEMORY_START_HINTS: "0", LIVING_MEMORY_EXTRACT: "0" });
+        const rm = out(await X.call("remember", { kind: "decision", subject: "自定义库主题", text: "自定义库正文：用于验证落盘路径。", basis: "explicit", source: "test" }));
+        const td = out(await X.call("living_memory_update", { action: "todo_add", text: "自定义库待办" }));
+        const sm = out(await X.call("living_memory_update", { action: "summary_add", project: "自定义库项目", title: "自定义库小节", body: "- 自定义库实况" }));
+        await X.call("living_memory", { source: "todo" });
+        await X.call("living_memory", { source: "summary" });
+        const ctx = mkCtx("/work/acme");
+        await X.handlers.session_start({ reason: "startup" }, ctx);
+        await X.handlers.before_agent_start({ systemPrompt: "BASE", prompt: "自定义库主题" }, ctx);
+        U.recordRecallUse(["dummy-id"]);
+        const bk = out(await X.call("living_memory_update", { action: "backup", keep: 1 }));
+        console.log(JSON.stringify({ STORE: P.STORE, BACKUP_DIR: P.BACKUP_DIR, rm, td, sm, bk, age: B.lastBackupAgeDays() }));
+      `;
+      const full = runBunEval(fullScript, { HOME: freshHome, LIVING_MEMORY_STORE: customStore, LIVING_MEMORY_EXTRACT: "0" });
+      const fj = jsonOut(full);
+      ok("自定义库：STORE 指向 LIVING_MEMORY_STORE（path.resolve）", fj.STORE === customStore, `${fj.STORE} status=${full.status} err=${(full.err || "").slice(0, 120)}`);
+      ok("remember 成功", String(fj.rm || "").includes("已记入长期记忆"), String(fj.rm || "").slice(0, 80));
+      ok("todo_add / summary_add 成功", String(fj.td || "").includes("已加入待办") && String(fj.sm || "").includes("已写入 summary.md"), `${fj.td} | ${fj.sm}`);
+      const c = (p: string) => path.join(customStore, p);
+      const hasFile = (p: string) => fs.existsSync(c(p));
+      ok("entries/ 落在自定义目录", hasFile("entries") && fs.readdirSync(c("entries")).some((f) => f.endsWith(".md")), fs.existsSync(c("entries")) ? fs.readdirSync(c("entries")).join(",") : "missing");
+      ok("index.json 落在自定义目录", hasFile("index.json"));
+      ok("activity.log 落在自定义目录", hasFile("activity.log") && fs.readFileSync(c("activity.log"), "utf8").includes("created "));
+      ok("todo.md 落在自定义目录并写入", hasFile("todo.md") && fs.readFileSync(c("todo.md"), "utf8").includes("自定义库待办"));
+      ok("summary.md 落在自定义目录并写入", hasFile("summary.md") && fs.readFileSync(c("summary.md"), "utf8").includes("自定义库小节"));
+      ok("profile.md 落在自定义目录", hasFile("profile.md"));
+      ok("usage.log 落在自定义目录", hasFile("usage.log"));
+      ok("autopilot-day 落在自定义目录", hasFile("autopilot-day"));
+      ok("todo-index / summary-index 落在自定义目录", hasFile("todo-index.json") && hasFile("summary-index.json"));
+      const defaultMem = path.join(freshHome, ".pi", "agent", "memory");
+      ok("默认目录不生成任何文件", !fs.existsSync(defaultMem), fs.existsSync(defaultMem) ? fs.readdirSync(defaultMem).join(",") : "absent");
+      ok("自定义库备份目录为 <STORE 父目录>/<STORE 名>-backups", fj.BACKUP_DIR === path.join(customParent, "mem-backups"), String(fj.BACKUP_DIR));
+      ok("backup 落在新备份目录", fs.existsSync(path.join(customParent, "mem-backups")) && fs.readdirSync(path.join(customParent, "mem-backups")).some((f) => f.endsWith(".tar.gz")), String(fj.bk || ""));
+      ok("lastBackupAgeDays 指向新备份目录", typeof fj.age === "number" && fj.age >= 0 && fj.age < 1, String(fj.age));
+      ok("默认备份目录未生成", !fs.existsSync(path.join(freshHome, ".pi", "agent", "memory-backups")));
+
+      // B. 路径纯解析：TEST_HOME 优先级 + 备份目录三条规则 + 空串回落
+      const pathsScript = `const P = await import(${JSON.stringify(underUrl("src/paths.ts"))}); console.log(JSON.stringify({ STORE: P.STORE, BACKUP_DIR: P.BACKUP_DIR }));`;
+      const p1 = path.join(home, "rule-default");
+      const p2 = path.join(home, "rule-custom");
+      const p3 = path.join(home, "rule-backup-env");
+      const p4 = path.join(home, "rule-empty");
+      const p5 = path.join(home, "rule-testhome");
+      for (const d of [p1, p2, p3, p4, p5]) fs.mkdirSync(d, { recursive: true });
+      const r1 = jsonOut(runBunEval(pathsScript, { HOME: p1 }));
+      ok(
+        "默认 STORE/备份目录",
+        r1.STORE === path.join(p1, ".pi", "agent", "memory") && r1.BACKUP_DIR === path.join(p1, ".pi", "agent", "memory-backups"),
+        JSON.stringify(r1),
+      );
+      const custom2 = path.join(p2, "stores", "mem");
+      const r2 = jsonOut(runBunEval(pathsScript, { HOME: p2, LIVING_MEMORY_STORE: custom2 }));
+      ok(
+        "自定义 STORE 备份目录 = <父目录>/<名>-backups",
+        r2.STORE === custom2 && r2.BACKUP_DIR === path.join(p2, "stores", "mem-backups"),
+        JSON.stringify(r2),
+      );
+      const bkOverride = path.join(p3, "bk");
+      const r3 = jsonOut(runBunEval(pathsScript, { HOME: p3, LIVING_MEMORY_STORE: path.join(p3, "stores", "mem"), LIVING_MEMORY_BACKUP_DIR: bkOverride }));
+      ok("LIVING_MEMORY_BACKUP_DIR 覆盖备份目录", r3.BACKUP_DIR === bkOverride, JSON.stringify(r3));
+      const r4 = jsonOut(runBunEval(pathsScript, { HOME: p4, LIVING_MEMORY_STORE: "", LIVING_MEMORY_BACKUP_DIR: "" }));
+      ok(
+        "空串配置按未设处理（回默认）",
+        r4.STORE === path.join(p4, ".pi", "agent", "memory") && r4.BACKUP_DIR === path.join(p4, ".pi", "agent", "memory-backups"),
+        JSON.stringify(r4),
+      );
+      const r5 = jsonOut(runBunEval(pathsScript, { HOME: p5, TEST_HOME: p5, LIVING_MEMORY_STORE: path.join(home, "should-ignore") }));
+      ok(
+        "TEST_HOME 优先于 LIVING_MEMORY_STORE",
+        r5.STORE === path.join(p5, ".pi", "agent", "memory") && r5.BACKUP_DIR === path.join(p5, ".pi", "agent", "memory-backups"),
+        JSON.stringify(r5),
+      );
+
+      // C. backup 动作 + lastBackupAgeDays 跟随 LIVING_MEMORY_BACKUP_DIR
+      const freshHome2 = path.join(home, "fresh-home-2");
+      fs.mkdirSync(freshHome2, { recursive: true });
+      const custom3 = path.join(home, "custom-box-3", "mem");
+      const bk3 = path.join(home, "override-bk");
+      const bkScript = `
+        const P = await import(${JSON.stringify(underUrl("src/paths.ts"))});
+        const B = await import(${JSON.stringify(underUrl("src/backup.ts"))});
+        const { load, out } = await import(${JSON.stringify(new URL("./harness.ts", import.meta.url).href)});
+        const X = await load(process.env.HOME, { LIVING_MEMORY_AUTO_TRIAGE: "0", LIVING_MEMORY_START_HINTS: "0" });
+        const rm = out(await X.call("remember", { kind: "decision", subject: "覆盖备份目录", text: "覆盖备份目录正文。", basis: "explicit", source: "test" }));
+        const bk = out(await X.call("living_memory_update", { action: "backup", keep: 2 }));
+        console.log(JSON.stringify({ STORE: P.STORE, BACKUP_DIR: P.BACKUP_DIR, rm, bk, age: B.lastBackupAgeDays() }));
+      `;
+      const bkRes = runBunEval(bkScript, { HOME: freshHome2, LIVING_MEMORY_STORE: custom3, LIVING_MEMORY_BACKUP_DIR: bk3 });
+      const bj = jsonOut(bkRes);
+      ok("备份动作落在 LIVING_MEMORY_BACKUP_DIR", String(bj.bk || "").includes(bk3) && fs.existsSync(bk3) && fs.readdirSync(bk3).some((f) => f.endsWith(".tar.gz")), `${bj.bk} err=${(bkRes.err || "").slice(0, 100)}`);
+      ok("自定义库默认备份目录未被使用", !fs.existsSync(path.join(home, "custom-box-3", "mem-backups")));
+      ok("lastBackupAgeDays 跟随覆盖目录", typeof bj.age === "number" && bj.age >= 0, String(bj.age));
+      return;
+    }
+    case "export-bundle": {
+      writeEntry(home, { id: "20260101-000010-sup1", kind: "decision", status: "superseded", subject: "已取代条目", body: "已取代正文。" });
+      rawExpired(
+        home,
+        "20260101-000011-exp1.md",
+        fmText(
+          {
+            id: "20260101-000011-exp1",
+            kind: "decision",
+            status: "expired",
+            subject: "已过期条目",
+            scope: "global",
+            source: "fixture",
+            obtained_at: "2026-01-01T00:00:00.000Z",
+            confirmed_at: "2026-01-01T00:00:00.000Z",
+            expires_at: "",
+            review_after: "2027-01-01",
+          },
+          "已过期正文。",
+        ),
+      );
+      const L = await load(home, AUTO_OFF);
+      const rNoFile = out(await L.call("living_memory_update", { action: "export" }));
+      ok("export 不传 file 报错", rNoFile.includes("export 必须带 file"), rNoFile);
+      const rMd = out(await L.call("living_memory_update", { action: "export", file: path.join(home, "out.md") }));
+      ok("export .md 明确提示 v1 只做 JSONL", rMd.includes("JSONL bundle") && rMd.includes("Markdown 导出见后续"), rMd);
+      ok(".md 目标未创建", !fs.existsSync(path.join(home, "out.md")));
+      const missingDir = path.join(home, "no-such-dir", "bundle.jsonl");
+      const rNoDir = out(await L.call("living_memory_update", { action: "export", file: missingDir }));
+      ok("export 父目录不存在报错且不自动创建", rNoDir.includes("父目录不存在") && !fs.existsSync(path.join(home, "no-such-dir")), rNoDir);
+      const existing = path.join(home, "existing.jsonl");
+      fs.writeFileSync(existing, "KEEP\n");
+      const rExist = out(await L.call("living_memory_update", { action: "export", file: existing }));
+      ok("export 目标已存在拒绝覆盖", rExist.includes("已存在") && fs.readFileSync(existing, "utf8") === "KEEP\n", rExist);
+
+      const defaultFile = path.join(home, "default.jsonl");
+      const rDefault = out(await L.call("living_memory_update", { action: "export", file: defaultFile }));
+      const lines = fs.readFileSync(defaultFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+      const ids = lines.map((l: any) => l.id);
+      ok("export 返回文案含条目数", rDefault.includes("已导出 2 条条目"), rDefault);
+      ok("默认只导活动条目（不含 expired/superseded）", lines.length === 2 && ids.includes("20260101-000001-a1b2") && ids.includes("20260101-000002-c3d4") && !ids.includes("20260101-000010-sup1") && !ids.includes("20260101-000011-exp1"), JSON.stringify(ids));
+      ok("默认不含 doc 行", lines.every((l: any) => l.kind === "entry"));
+      const activeLine = lines.find((l: any) => l.id === "20260101-000001-a1b2");
+      const localMeta = { id: "20260101-000001-a1b2", kind: "decision", status: "explicit", subject: "测试决策甲", scope: "global", source: "fixture", obtained_at: "2026-01-01T00:00:00.000Z" };
+      ok(
+        "kind=entry 行 meta/body 与本地一致",
+        activeLine?.kind === "entry" &&
+          activeLine.meta.id === localMeta.id &&
+          activeLine.meta.kind === localMeta.kind &&
+          activeLine.meta.status === localMeta.status &&
+          activeLine.meta.subject === localMeta.subject &&
+          activeLine.meta.scope === localMeta.scope &&
+          activeLine.meta.obtained_at === localMeta.obtained_at &&
+          activeLine.body === "测试决策甲的正文：简报与检索用。" &&
+          Object.values(activeLine.meta).every((v: any) => typeof v === "string"),
+        JSON.stringify(activeLine),
+      );
+      ok("bundle 不含派生索引/日志/usage/episodes", !fs.readFileSync(defaultFile, "utf8").includes("index.json") && !lines.some((l: any) => l.kind !== "entry"));
+      const act = read(home, "activity.log");
+      ok("activity.log 记 export file=… entries=2 docs=0", act.includes(`export file=${defaultFile} entries=2 docs=0`), act.split("\n").filter((l) => l.includes("export ")).join(" | "));
+
+      const expFile = path.join(home, "exp.jsonl");
+      await L.call("living_memory_update", { action: "export", file: expFile, include_expired: true });
+      const expIds = fs.readFileSync(expFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).id);
+      ok("include_expired=true 含 expired/ 但不含 superseded", expIds.includes("20260101-000011-exp1") && !expIds.includes("20260101-000010-sup1"), JSON.stringify(expIds));
+      const supFile = path.join(home, "sup.jsonl");
+      await L.call("living_memory_update", { action: "export", file: supFile, include_superseded: true });
+      const supIds = fs.readFileSync(supFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).id);
+      ok("include_superseded=true 含 superseded 但不含 expired", supIds.includes("20260101-000010-sup1") && !supIds.includes("20260101-000011-exp1"), JSON.stringify(supIds));
+
+      const allFile = path.join(home, "all.jsonl");
+      const rAll = out(await L.call("living_memory_update", { action: "export", file: allFile, include_expired: true, include_superseded: true, include_docs: true }));
+      const allLines = fs.readFileSync(allFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+      const docs = allLines.filter((l: any) => l.kind === "doc");
+      ok("include_docs=true 追加三行 doc", docs.length === 3 && ["summary.md", "todo.md", "profile.md"].every((n) => docs.some((d: any) => d.name === n)), JSON.stringify(docs.map((d: any) => d.name)));
+      ok(
+        "doc 行 content 与本地文档一致",
+        docs.every((d: any) => d.content === fs.readFileSync(path.join(mem(home), d.name), "utf8")),
+      );
+      ok("三开关全开时条目含 active+superseded+expired", allLines.filter((l: any) => l.kind === "entry").length === 4 && rAll.includes("4 条条目") && rAll.includes("3 个文档"), rAll);
+      ok("activity.log 记 entries=4 docs=3", read(home, "activity.log").includes(`export file=${allFile} entries=4 docs=3`));
+      return;
+    }
+    case "import-bundle": {
+      const A = "20260201-000001-aaaa";
+      const B = "20260201-000002-bbbb";
+      const R = "20260201-000003-rrrr";
+      const N = "20260201-000004-nnnn";
+      const I = "20260201-000005-iiii";
+      const S = "20260201-000006-ssss";
+      const E = "20260201-000007-eeee";
+      const D = "20260201-000008-dddd";
+      writeEntry(home, { id: A, kind: "decision", subject: "同体主题", body: "同体条目：正文相同。" });
+      writeEntry(home, { id: B, kind: "decision", subject: "冲突主题", body: "本地版本正文。" });
+      fs.mkdirSync(path.join(mem(home), "recovery"), { recursive: true });
+      fs.writeFileSync(
+        path.join(mem(home), "recovery", `${R}.json`),
+        JSON.stringify({
+          meta: { id: R, kind: "decision", status: "explicit", subject: "已删主题", scope: "global", source: "fixture", obtained_at: "2026-02-01T00:00:00.000Z" },
+          body: "已删除的本地正文。",
+          deleted_at: "2026-02-02T00:00:00.000Z",
+          note: "test",
+        }),
+      );
+      const L = await load(home, AUTO_OFF);
+      const rNoFile = out(await L.call("living_memory_update", { action: "import" }));
+      ok("import 不传 file 报错", rNoFile.includes("import 必须带 file"), rNoFile);
+      const rNoExist = out(await L.call("living_memory_update", { action: "import", file: path.join(home, "nope.jsonl") }));
+      ok("import 文件不存在报错", rNoExist.includes("不存在"), rNoExist);
+
+      const badJson = path.join(home, "bad.jsonl");
+      fs.writeFileSync(badJson, `${JSON.stringify(bundleEntry("20260209-000001-zzzz", "不该写入"))}\n{not-json\n`);
+      const rBad = out(await L.call("living_memory_update", { action: "import", file: badJson, dry_run: false }));
+      ok("JSONL 解析失败报行号", rBad.includes("第 2 行") && rBad.includes("JSON 解析失败"), rBad);
+      ok("解析失败不写入任何东西", !exists(home, "entries/20260209-000001-zzzz.md"));
+      const badKind = path.join(home, "badkind.jsonl");
+      fs.writeFileSync(badKind, `{"id":"x"}\n`);
+      const rKind = out(await L.call("living_memory_update", { action: "import", file: badKind }));
+      ok("缺 kind 报行号", rKind.includes("第 1 行") && rKind.includes("缺少 kind"), rKind);
+
+      const bundlePath = path.join(home, "bundle.jsonl");
+      const bundleLines = [
+        bundleEntry(A, "同体条目 正文相同"), // 归一后相同 → 跳过
+        bundleEntry(B, "远端版本正文。"),
+        bundleEntry(R, "远端对已删条目的正文。"),
+        bundleEntry(N, "新增条目正文。", { harness: "codex" }),
+        bundleEntry(I, "非法条目正文。", { kind: "bogus" }),
+        bundleEntry(S, "归档 superseded 正文。", { status: "superseded" }),
+        bundleEntry(E, "归档 expired 正文。", { status: "expired" }),
+        bundleEntry(D, "悬空引用正文。", { superseded_by: "20260201-999999-miss" }),
+        { kind: "doc", name: "summary.md", content: "bundle summary 内容\n" },
+      ];
+      fs.writeFileSync(bundlePath, `${bundleLines.map((x) => JSON.stringify(x)).join("\n")}\n`);
+      const ledger = path.join(mem(home), "import-conflicts.jsonl");
+
+      const plan = out(await L.call("living_memory_update", { action: "import", file: bundlePath }));
+      ok("dry_run 默认 true 输出计划标题", plan.startsWith("import 计划（dry_run=true，未写入）"), plan.split("\n")[0]);
+      ok("dry_run 计划计数（新增 2 / 跳过 3 / 冲突 2 / 非法 1）", plan.includes("新增 2 / 跳过既有 3 / 冲突 2 / 非法 1"), plan.split("\n")[1]);
+      ok("dry_run 默认不导文档（提示 include_docs=false）", plan.includes("文档：不导入（include_docs=false）"), plan);
+      ok("dry_run 提示悬空引用", plan.includes("悬空引用 1 处：20260201-000008-dddd → 20260201-999999-miss"), plan);
+      ok("dry_run 不写盘（无新条目/文档/台账）", !exists(home, `entries/${N}.md`) && !fs.existsSync(ledger) && read(home, "summary.md") !== "bundle summary 内容\n");
+
+      const res = out(await L.call("living_memory_update", { action: "import", file: bundlePath, dry_run: false }));
+      ok("dry_run=false 返回结果计数", res.startsWith("import 结果（dry_run=false，已写入）") && res.includes("新增 2 / 跳过既有 3 / 冲突 2 / 非法 1"), res.split("\n").slice(0, 2).join(" | "));
+      ok("新增条目落 entries/<id>.md 且 body 正确", exists(home, `entries/${N}.md`) && read(home, `entries/${N}.md`).includes("新增条目正文。"), read(home, `entries/${N}.md`).slice(0, 120));
+      ok("bundle 带 harness 原样保留", read(home, `entries/${N}.md`).includes("harness: codex"), read(home, `entries/${N}.md`).split("\n").filter((l) => l.includes("harness")).join("|"));
+      ok("不带 harness 的 bundle 条目不被补成 pi", !read(home, `entries/${D}.md`).includes("harness: pi"));
+      ok("悬空 superseded_by 保留字段", read(home, `entries/${D}.md`).includes("superseded_by: 20260201-999999-miss"));
+      ok("冲突条目本地文件不变", read(home, `entries/${B}.md`).includes("本地版本正文。") && !read(home, `entries/${B}.md`).includes("远端版本正文"));
+      ok("冲突写台账 import-conflicts.jsonl", fs.existsSync(ledger) && fs.readFileSync(ledger, "utf8").trim().split("\n").length === 2, fs.existsSync(ledger) ? String(fs.readFileSync(ledger, "utf8").trim().split("\n").length) : "missing");
+      const ledgerRows = fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+      ok(
+        "台账行字段完整（at/id/local_status/preview）",
+        ledgerRows.length === 2 &&
+          ledgerRows.every((r: any) => typeof r.at === "string" && typeof r.id === "string" && typeof r.local_status === "string" && typeof r.remote_body_preview === "string" && typeof r.local_body_preview === "string") &&
+          ledgerRows.some((r: any) => r.id === B && r.local_status === "explicit") &&
+          ledgerRows.some((r: any) => r.id === R && r.local_status === "deleted"),
+        JSON.stringify(ledgerRows),
+      );
+      ok("结果提示本地曾删除的冲突 id", res.includes("本地曾删除") && res.includes(R), res);
+      const lint = out(await L.call("living_memory", { source: "lint" }));
+      ok("source=lint 顶部显示导入冲突 N 条", lint.startsWith("导入冲突 2 条，待人工裁决"), lint.split("\n")[0]);
+      const again = out(await L.call("living_memory_update", { action: "import", file: bundlePath, dry_run: false }));
+      ok("重复导入同 id 同 body 跳过不再新增", again.includes("新增 0 / 跳过既有 5") && again.includes("冲突 2"), again.split("\n")[1]);
+      return;
+    }
+    case "import-archive-docs": {
+      const NEW = "20260202-000001-new1";
+      const OLD = "20260202-000000-old1";
+      const SUP = "20260202-000002-sup1";
+      const EXP = "20260202-000003-exp1";
+      writeEntry(home, {
+        id: NEW,
+        kind: "decision",
+        status: "explicit",
+        subject: "新版本条目",
+        body: "本地新版本正文。",
+        obtained_at: "2026-02-02T00:00:00.000Z",
+      });
+      fs.rmSync(path.join(mem(home), "profile.md"), { force: true }); // 文档面「本地不存在 → 新增」用
+      const bundlePath = path.join(home, "archive.jsonl");
+      const bundleLines = [
+        bundleEntry(OLD, "远端旧版本正文。", { status: "superseded", obtained_at: "2026-02-01T00:00:00.000Z", superseded_by: NEW }),
+        bundleEntry(SUP, "远端 superseded 正文。", { status: "superseded", obtained_at: "2026-02-03T00:00:00.000Z" }),
+        bundleEntry(EXP, "远端 expired 正文。", { status: "expired", obtained_at: "2026-02-03T00:00:00.000Z" }),
+        { kind: "doc", name: "summary.md", content: "远端 summary 内容\n" },
+        { kind: "doc", name: "todo.md", content: fs.readFileSync(path.join(mem(home), "todo.md"), "utf8") },
+        { kind: "doc", name: "profile.md", content: "# 远端 profile\n" },
+      ];
+      fs.writeFileSync(bundlePath, `${bundleLines.map((x) => JSON.stringify(x)).join("\n")}\n`);
+      const L = await load(home, AUTO_OFF);
+      const ledger = path.join(mem(home), "import-conflicts.jsonl");
+      const summaryBefore = read(home, "summary.md");
+
+      const planDefault = out(await L.call("living_memory_update", { action: "import", file: bundlePath }));
+      ok("归档默认不导（计跳过且不计冲突）", planDefault.includes("新增 0 / 跳过既有 3 / 冲突 0 / 非法 0"), planDefault.split("\n")[1]);
+      ok("文档默认不导", planDefault.includes("文档：不导入（include_docs=false）") && !fs.existsSync(ledger));
+
+      const planAll = out(await L.call("living_memory_update", { action: "import", file: bundlePath, include_archive: true, include_docs: true }));
+      ok("include_archive=true 计划：旧链版本跳过 + 两条归档新增", planAll.includes("新增 2 / 跳过既有 1 / 冲突 0 / 非法 0"), planAll.split("\n")[1]);
+      ok("include_docs=true 计划：文档 新增 1 / 跳过 1 / 冲突 1", planAll.includes("文档：新增 1 / 跳过 1 / 冲突 1"), planAll);
+      ok("计划阶段不写文档/条目/台账", !fs.existsSync(path.join(mem(home), "profile.md")) && !exists(home, `entries/${SUP}.md`) && !fs.existsSync(ledger));
+
+      const res = out(
+        await L.call("living_memory_update", { action: "import", file: bundlePath, include_archive: true, include_docs: true, dry_run: false }),
+      );
+      ok("执行结果计数一致", res.startsWith("import 结果（dry_run=false，已写入）") && res.includes("新增 2 / 跳过既有 1 / 冲突 0 / 非法 0") && res.includes("文档：新增 1 / 跳过 1 / 冲突 1"), res.split("\n").slice(0, 3).join(" | "));
+      ok("superseded 归档写 entries/<id>.md", exists(home, `entries/${SUP}.md`) && read(home, `entries/${SUP}.md`).includes("status: superseded"));
+      ok("expired 归档写 expired/<id>.md（不进 entries/）", exists(home, `expired/${EXP}.md`) && !exists(home, `entries/${EXP}.md`), `${exists(home, `expired/${EXP}.md`)} / ${exists(home, `entries/${EXP}.md`)}`);
+      ok("同链本地有更新版本 → 远端旧版本跳过不落盘", !exists(home, `entries/${OLD}.md`));
+      ok("文档面：本地不存在侧新建 profile.md", read(home, "profile.md") === "# 远端 profile\n", read(home, "profile.md").slice(0, 60));
+      ok("文档面：本地相同 todo.md 跳过不改", read(home, "todo.md").includes("测试项目 A"));
+      ok("文档面：本地不同 summary.md 冲突不覆盖", read(home, "summary.md") === summaryBefore && !read(home, "summary.md").includes("远端 summary"));
+      const rows = fs.readFileSync(ledger, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      ok("文档冲突写入台账（id=doc:summary.md）", rows.length === 1 && rows[0].id === "doc:summary.md", JSON.stringify(rows));
+      const lint = out(await L.call("living_memory", { source: "lint" }));
+      ok("source=lint 顶部显示文档导入冲突", lint.startsWith("导入冲突 1 条，待人工裁决"), lint.split("\n")[0]);
+      return;
+    }
+    case "harness-field": {
+      const L = await load(home, AUTO_OFF);
+      const r = out(await L.call("remember", { kind: "decision", subject: "审计字段主题", text: "审计字段正文：验证可选字段。", basis: "explicit", source: "test" }));
+      const id = r.match(/(\d{8}-\d{6}-\w{4})/)?.[1] ?? "";
+      ok("remember 返回 id", !!id, id);
+      const txt = read(home, `entries/${id}.md`);
+      ok("新条目 frontmatter 含 harness: pi", /^harness: pi$/m.test(txt), txt.split("\n").filter((l) => l.includes("harness")).join("|"));
+      const oldTxt = read(home, "entries/20260101-000001-a1b2.md");
+      ok("旧条目不回填 harness", oldTxt.length > 0 && !oldTxt.includes("harness"), oldTxt.split("\n").slice(0, 6).join("|"));
+      const { buildBrief } = await import("./under-test/src/brief.ts");
+      const briefTxt = buildBrief("/work/acme", "审计字段主题");
+      ok("buildBrief 输出不含 harness", briefTxt.length > 0 && !briefTxt.includes("harness"), briefTxt.slice(0, 120));
+      const lintTxt = out(await L.call("living_memory", { source: "lint" }));
+      ok("旧条目无 harness 仍合法、lint 不报 harness", !lintTxt.includes("harness"), lintTxt.split("\n")[0]);
+      const entry = (await import("./under-test/src/stores/entry-store.ts")).entryStore.list().find((r: any) => r.id === id);
+      ok("harness 不进索引行（不参与召回排序）", !!entry && !("harness" in entry.meta), JSON.stringify(entry?.meta));
       return;
     }
     default:

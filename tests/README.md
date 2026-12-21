@@ -4,7 +4,7 @@
 
 ```bash
 cd ~/Projects/pi-extensions/pi-living-memory/tests
-bun run.ts              # 全部 101 个用例 / 534 断言（约 9s）
+bun run.ts              # 全部 106 个用例 / 617 断言（约 9s）
 bun run.ts --only brief # 单条
 bun run.ts --list       # 列出用例
 ```
@@ -26,10 +26,10 @@ bun run.ts --list       # 列出用例
 | `run.ts` | 编排：选例 → 建临时 HOME → 子进程跑 → 汇总断言，退出码 |
 | `setup.ts` | 建临时库、拷扩展、改写 `STORE`、符号链接依赖、生成最小 `pi`/`ctx` 桩 |
 | `harness.ts` | 造数据种子（`basic`/`bulk`/`empty`/`lint`/`bigEntry`/`routing`）与 `load` / `call` / `out` / `read` 小工具 |
-| `cases.ts` | 101 个用例：断言 + 说明 |
+| `cases.ts` | 106 个用例：断言 + 说明 |
 | `under-test/` | 运行时生成的扩展副本与 `node_modules` 软链，随时可删 |
 
-## 覆盖的用例（全量 101 个 / 534 断言；下表是早期核心用例的关键断言，全表见 `bun run.ts --list`）
+## 覆盖的用例（全量 106 个 / 617 断言；下表是早期核心用例的关键断言，全表见 `bun run.ts --list`）
 
 | 用例 | 关键断言 |
 |---|---|
@@ -50,6 +50,11 @@ bun run.ts --list       # 列出用例
 | `archive-guard` | qmd 缺失时 `source=archive` 降级为可读提示，不抛异常 |
 | `legacy-twin` | 只剩大写文件名时加载即改名（内容保留）；大小写并存时 `session_start` 提示人工合并，且不吞掉孪生文件 |
 | `hints` | 默认开启（不设 env）与 `LIVING_MEMORY_START_HINTS=1` 都提示过期可归档、`todo.md` 内已完成项；`=0` 静默 |
+| `store-config` | `LIVING_MEMORY_STORE` 自定义库全路径落盘（entries/index/activity/todo/summary/profile/usage/autopilot-day/索引）且默认目录不生成文件；`TEST_HOME` 优先；备份目录三规则（默认 / 自定义库 / `LIVING_MEMORY_BACKUP_DIR`）与 `backup` / `lastBackupAgeDays` 跟随 |
+| `export-bundle` | 不传 `file` 报错、父目录不存在不创建、已存在不覆盖、`.md` 提示只做 JSONL；默认只导活动条目且 `meta`/`body` 与本地一致；`include_expired` / `include_superseded` / `include_docs` 开关；`activity.log` 记 `export file=… entries=N docs=M` |
+| `import-bundle` | 不传 `file` / 文件不存在 / JSONL 行号报错；默认 `dry_run=true` 不写盘出计划（新增/跳过/冲突/非法 + 文档 + 悬空引用）；同 id 同 body 跳过，不同 body 冲突写 `import-conflicts.jsonl` 且 `source=lint` 顶部显示；`harness` 原样保留；本地曾删除提示 |
+| `import-archive-docs` | 归档条目默认跳过、`include_archive=true` 才导（expired 进 `expired/`、superseded 进 `entries/`）；同链本地更新版本跳过旧远端版本；文档默认不导，`include_docs=true` 才新增/跳过/冲突不覆盖 |
+| `harness-field` | `remember` 新条目 frontmatter 含 `harness: pi`；旧条目不回填仍合法、lint 不报；`buildBrief()` 不含 `harness`；不进索引行（不参与召回排序） |
 | `widget-follows-start-hints` | 常驻 widget 跟随 `LIVING_MEMORY_START_HINTS`：默认开启且 due>0 时显示模板文案、`=1` 仍显示、`=1` 且 due+pending=0 时为空、会话中途 1→0 显式清空与 0→1 重新出现；文案默认中文，`LANG` 以 en 开头自动英文，`LIVING_MEMORY_LANG=zh|en` 可强制 |
 | `ui-locale-texts` | `uiLang()` 矩阵（`LIVING_MEMORY_LANG` 优先、`LC_ALL`/`LC_MESSAGES`/`LANG` 顺序、`en*` 大小写不敏感，默认中文）；开屏提示与 widget 在 `LANG=en_US.UTF-8` 下为英文、`LANG=zh_CN.UTF-8` 下中文原样 |
 | `profile` | STATS 块刷新、正文不被覆盖、第二次幂等不写盘 |

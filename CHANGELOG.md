@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- **存储可配：`LIVING_MEMORY_STORE` / `LIVING_MEMORY_BACKUP_DIR`**：库根解析顺序 `TEST_HOME`（测试隔离，优先）→ `LIVING_MEMORY_STORE`（非空 `path.resolve`）→ `~/.pi/agent/memory`；所有派生路径随 `STORE` 走。备份目录默认库仍为 `~/.pi/agent/memory-backups`，自定义库为 `<STORE 父目录>/<STORE 名>-backups`，`LIVING_MEMORY_BACKUP_DIR` 非空时覆盖（`path.resolve`）。
+- **`living_memory_update action=export` / `action=import`（JSONL bundle）**：`export file=<path>` 单文件 JSONL（默认只导活动条目，`include_expired` / `include_superseded` / `include_docs` 可选；不传 `file` 报错、已存在拒绝覆盖、父目录不存在不创建；`activity.log` 记 `export file=… entries=N docs=M`）。`import file=<path>` 默认 `dry_run=true` 出中文计划，`dry_run=false` 才在文件锁内写入；按 `id` 去重（同 id 同 body 跳过，不同 body 记 `import-conflicts.jsonl` 且 `source=lint` 顶部显示「导入冲突 N 条，待人工裁决」，不覆盖本地），`include_archive` / `include_docs` 默认关，悬空 `superseded_by` 保留并提示，同一 supersede 链本地有更新版本时跳过旧远端版本。
+- **可选 `harness` 字段**：`remember` 新条目写 `harness: pi`，frontmatter 序列化加入 `harness`，`validateManifest` 按可选字段放行（旧条目不回填、不进简报、不参与排序/索引）；导入时带则原样保留，不带不补。
+
 ## [0.3.6] - 2026-12-18
 
 ### Added

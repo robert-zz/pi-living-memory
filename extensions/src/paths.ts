@@ -10,10 +10,27 @@ import * as path from "node:path";
 
 import { clock, localStamp } from "./config";
 
-/** 库根：加载期定一次（pi 扩展按 os.homedir() 找库，测试用临时 HOME 隔离） */
-export const STORE = path.join(os.homedir(), ".pi", "agent", "memory");
-/** 备份目录：与 memory/ 同级（不在库内，天然不会递归进备份包；ensureDirs 不创建它） */
-export const BACKUP_DIR = path.join(os.homedir(), ".pi", "agent", "memory-backups");
+/**
+ * 库根：加载期定一次（改 env 需重启进程）。解析顺序：TEST_HOME 非空（测试隔离，覆盖一切）→
+ * LIVING_MEMORY_STORE 非空（path.resolve）→ 默认 ~/.pi/agent/memory。
+ */
+const DEFAULT_STORE = path.join(os.homedir(), ".pi", "agent", "memory");
+const STORE_ENV = (process.env.LIVING_MEMORY_STORE ?? "").trim();
+export const STORE = (process.env.TEST_HOME ?? "").trim()
+  ? DEFAULT_STORE
+  : STORE_ENV
+    ? path.resolve(STORE_ENV)
+    : DEFAULT_STORE;
+/**
+ * 备份目录：LIVING_MEMORY_BACKUP_DIR 非空 → path.resolve；否则默认库 → ~/.pi/agent/memory-backups，
+ * 自定义库 → <STORE 父目录>/<STORE 名>-backups。始终在库外，ensureDirs 不创建它，也不会递归进备份包。
+ */
+const BACKUP_ENV = (process.env.LIVING_MEMORY_BACKUP_DIR ?? "").trim();
+export const BACKUP_DIR = BACKUP_ENV
+  ? path.resolve(BACKUP_ENV)
+  : STORE === DEFAULT_STORE
+    ? path.join(os.homedir(), ".pi", "agent", "memory-backups")
+    : path.join(path.dirname(STORE), `${path.basename(STORE)}-backups`);
 export const ENTRIES_DIR = path.join(STORE, "entries");
 export const EXPIRED_DIR = path.join(STORE, "expired");
 export const RECOVERY_DIR = path.join(STORE, "recovery");
@@ -37,6 +54,8 @@ export const PROFILE_STYLE_STAMP = path.join(STORE, "profile-style.last");
 export const PROFILE_BRIEF_FLAG = path.join(STORE, "profile-brief.on");
 /** 自动治理（autopilot）日闸戳：内容 = 上次跑自动治理的本地日，每个本地日只跑一次 */
 export const AUTOPILOT_STAMP = path.join(STORE, "autopilot-day");
+/** 导入冲突台账：同 id 不同 body / 文档面冲突追加一行，source=lint 顶部提示待人工裁决 */
+export const IMPORT_CONFLICTS_FILE = path.join(STORE, "import-conflicts.jsonl");
 /** 派生索引（index.json / todo-index.json / summary-index.json）的格式版本：字段或语义变化时递增；stamp 相同不代表格式相同，旧索引一律重建 */
 export const IDX_VERSION = 5;
 
