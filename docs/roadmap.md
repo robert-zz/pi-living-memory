@@ -1,6 +1,6 @@
 # 演进路线
 
-> 当前版本：**0.4.0（2026-12-19）**。版本号表示规划顺序，不是日期承诺；后续能力以实测收益触发。
+> 当前版本：**0.4.1（2026-12-28）**。版本号表示规划顺序，不是日期承诺；后续能力以实测收益触发。
 
 原则：**先稳住读路径的成本，再度量检索质量，最后按失败类型增加能力**。任何新增能力都必须满足四件事——不涨简报体积、不破坏「派生索引可重建」、不引入自动改写用户事实的路径、不用基础设施代替质量证据。
 
@@ -13,7 +13,7 @@ flowchart LR
   V040 --> V100["v1.0<br/>稳定契约 · 迁移工具"]
 ```
 
-## 当前基线（0.1.0–0.4.0，已完成）
+## 当前基线（0.1.0–0.4.1，已完成）
 
 | 能力 | 状态 |
 |---|---|
@@ -28,6 +28,7 @@ flowchart LR
 | 高置信与证据驱动自动转正；relation / needs-confirm 永久排除 | ✅ |
 | 模块化拆分，依赖单向无环，模块顶层零 IO | ✅ |
 | npm 发布、GitHub Actions、包内 docs | ✅ |
+| 情景记忆回放 `benchmarks/run.ts --episodes`；活动条目全状态证据累积；多值 scope 含 `global`；相邻重叠 bigram 只计一次 | ✅ |
 | 回归测试 116 用例 / 739 断言 | ✅ |
 
 ## v0.2.x — 召回质量基线与工程补齐
@@ -119,6 +120,7 @@ event_at: 2026-11-10      # 事件实际发生时间
 ### 4. 情景记忆（会话转录归档与按需检索）（已交付 v1，设计见 docs/design/episodic-memory.md）
 
 - **v1 已交付（0.4.0）**：会话转录按**只读副本**归档到 `<STORE>/episodes/YYYY/MM/<sessionId>.jsonl.gz`（每行 `{ts, role, text}`，仅 user/assistant 文本、单条 2000 字符截断，单会话解压后 2 MB 轮转，同目录 `meta.json`），保留期到期自动物理删除；`living_memory source=episodes query=… days=? limit=?` 按需 BM25 检索会话原文片段（`YYYY-MM-DD <session 前 8 位> <≤120 字片段>`，派生索引 `episode-index.json` 懒建可重建）；`LIVING_MEMORY_EPISODE_DAYS`（默认 90，`0` 关闭）与 `action=episode_prune dry_run=true|false days=N`；`session_start` 日闸内自动 prune。
+- **0.4.1 补强（已完成）**：新增 `bun benchmarks/run.ts --episodes` 情景记忆回放（`benchmarks/episodes-gold.jsonl` 7 案：5 可答 + 2 absent，报告型、不联网不调模型、不进发布门禁，结果 `PASS 情景记忆 7/7`）；`remember` 查重命中与抽取 conflict 路径对任意活动状态累积证据（显式重述记 `restate`、同事实重复/抽取再次命中记 `repeat`，`superseded`/`expired` 不记）。
 - 边界：转录不是事实源——不进 `entries/`、不参与 `lint`/`todo`/`summary`/`brief`，永不自动转成条目，不能被 `confirm`/`expire`；不进简报、不占注入预算（brief 注入字符不得增加）；零新依赖（Node 内置 `zlib`/`fs`）、零网络、不调模型；不做语义向量、不做图谱、不做自动事实化。
 - 验收：`bun tests/run.ts` 全绿（含 6 个 episodes 用例）、`bun benchmarks/run.ts` 的 Recall@3 与 brief 注入字符不退化；捕获失败只记 `activity.log` 一行，不影响主流程。
 - **v2（未做，待 v1 实测后再定）**：索引增量持久化（按文件 mtime 只重算变更文件）、同一会话 `-2`/`-3` 片段检索结果合并去重、`source=episodes` 显式 `scope` 过滤参数、可选本机脱敏钩子；仍然不做向量、图谱、自动事实化、跨 harness。
@@ -138,6 +140,7 @@ event_at: 2026-11-10      # 事件实际发生时间
 **不再只按条目数触发。**先通过 v0.2.x 基准与 miss.log 判断失败类型，再选择对应方案；各项独立，不要求同时建设。
 
 - **通用 bigram 型过度召回**（`q054` / `q058` / `q063`）：与单 token 例外无关，需独立方案（如中文 bigram 的 df 门槛或查询侧实体抽取）。
+- **已完成（0.4.1）**：相邻重叠的中文 bigram 只计一次命中（absent 拒答 0.7000→0.7500，Recall@3 0.9333 / MRR@3 0.8778 不变）；`inScope` 对多值 `scope` 按逗号切分，任一项精确等于 `global` 即全库可见。
 
 ### 1. 规模导致读盘或排序变慢
 

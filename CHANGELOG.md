@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-28
+
 ### Added
 
 - **情景记忆回放 `bun benchmarks/run.ts --episodes`**：新增 `benchmarks/episodes-gold.jsonl`（5 道可答题 + 2 道 absent 题，脱敏虚构文本，覆盖关键词直命中、两轮后增量消息、跨月目录、超 2000 字符截断、同会话 `-2` 轮转分段与无命中）；`loadEpisodesGold()` 校验 `id` 唯一 / `question` 非空 / `sessions` 非空 / `expect.session|contains|none` 至少一项且 `none` 不与另两项并存（错误文案带 `文件:行号（id）`）。运行在临时 HOME 按 `episodes/YYYY/MM/<session>.jsonl.gz` 格式写入夹具后调用 `searchEpisodes`，逐案 PASS/FAIL 并汇总 `PASS 情景记忆 7/7`；报告型、不联网不调模型、不进发布门禁。
