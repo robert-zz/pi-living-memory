@@ -75,11 +75,25 @@ export function rankRecall(
       let subHit = false;
       let singleAscii = false;
       // 命中数只数参与打分的词元：被高频闸门过滤的「英文」不算命中，否则它会替无关条目凑够 2 个
+      let prevHit: string | null = null;
       for (const t of qToks) {
         const tf = d.tf.get(t);
         if (!tf || !activeSet.has(t)) continue;
-        hits++;
-        singleAscii = RECALL_ASCII.test(t);
+        // 相邻且首尾重叠的中文 bigram（prev 末字 === t 首字）视为同一词片段，只计 1 次命中；
+        // 未命中/被高频闸门过滤的词元不更新 prevHit（以实际命中序列为准）
+        const prev = prevHit;
+        const overlappingCjkBigram =
+          t.length === 2 &&
+          !RECALL_ASCII.test(t) &&
+          prev !== null &&
+          prev.length === 2 &&
+          !RECALL_ASCII.test(prev) &&
+          prev[1] === t[0];
+        if (!overlappingCjkBigram) {
+          hits++;
+          singleAscii = RECALL_ASCII.test(t);
+        }
+        prevHit = t;
         const dfi = df.get(t) ?? 0;
         const idf = Math.log(1 + (N - dfi + 0.5) / (dfi + 0.5));
         maxIdf = Math.max(maxIdf, idf);
@@ -90,7 +104,7 @@ export function rankRecall(
       }
       return { id: d.row.id, subject: d.row.meta.subject ?? "", title: d.row.title ?? "", score, hits, maxIdf, subHit, singleAscii };
     })
-    // 最少命中：2 个不同词元；或 1 个 ASCII 专名且 idf ≥ 3.8（中文单命中一律不放行）
+    // 最少命中：2 个不同词元（相邻重叠的中文 bigram 视为同一次命中）；或 1 个 ASCII 专名且 idf ≥ 3.8（中文单命中一律不放行）
     .filter((x) => x.score > 0 && (x.hits >= 2 || (x.hits === 1 && x.singleAscii && x.maxIdf >= RECALL_SINGLE_IDF)));
   scored.sort((a, b2) => b2.score - a.score || Number(b2.subHit) - Number(a.subHit) || (a.id < b2.id ? 1 : -1));
   // 返回条数：默认 3（向后兼容）；<=0 返回空；非有限值回落到默认 3；大于候选数时自然截断

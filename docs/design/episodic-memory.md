@@ -160,7 +160,7 @@
 
 必须跑的命令：
 
-- `bun tests/run.ts`（735/735 断言全绿，含新增 6 个 episodes 用例）；
+- `bun tests/run.ts`（739/739 断言全绿，含新增 6 个 episodes 用例）；
 - `bun benchmarks/run.ts`（Recall@3 / 拒答不退化，且 `brief_chars_mean` / `注入字符` 不涨）；
 - `bun run typecheck`（`tsc --noEmit`）。
 

@@ -127,6 +127,7 @@ export const CASES: Meta[] = [
   { id: "episodes-write-fail", title: "情景记忆：目录只读写失败只记一行 activity.log，主流程不受影响", seed: "basic" },
   { id: "evidence-active-status", title: "证据：活动条目任意状态累积（confirmed/explicit/抽取冲突；superseded/expired 不记）", seed: "basic" },
   { id: "scope-inscope", title: "scope：inScope 多值含 global / 项目匹配 / 空 cwd 默认可见", seed: "empty" },
+  { id: "recall-bigram-merge", title: "召回：相邻重叠中文 bigram 只计一次命中（三字词单命中不放行）", seed: "empty" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -3460,6 +3461,21 @@ async function body(id: string, home: string) {
       ok("episodes 目录只读时 episode_prune 不抛异常", pr.includes("没有超过保留期") || pr.includes("episode_prune"), pr.slice(0, 100));
       fs.chmodSync(epDir, 0o700);
       setClock(systemClock);
+      return;
+    }
+    case "recall-bigram-merge": {
+      writeEntry(home, { id: "20260101-000001-bg01", kind: "decision", subject: "子系统说明", body: "子系统说明：三字词样例。", scope: "global" });
+      writeEntry(home, { id: "20260101-000002-bg02", kind: "decision", subject: "创业者们复盘", body: "创业者们复盘：四字词样例。", scope: "global" });
+      writeEntry(home, { id: "20260101-000003-bg03", kind: "decision", subject: "子系统与板块关联说明", body: "子系统与板块关联说明正文。", scope: "global" });
+      await load(home, AUTO_OFF);
+      const { recallLineCounted } = await import("./under-test/src/search.ts");
+      const three = recallLineCounted("子系统", undefined, new Set()).line;
+      ok("三字词切出的两个重叠 bigram 只计 1 次命中（中文单命中不放行）", three === "", three.slice(0, 100));
+      const four = recallLineCounted("创业者们", undefined, new Set()).line;
+      ok("四字词仍能凑够 2 个命中", four.includes("创业者们复盘"), four.slice(0, 100));
+      const twoWords = recallLineCounted("子系统 板块", undefined, new Set()).line;
+      ok("三字词 + 不重叠词仍能凑够 2 个命中", twoWords.includes("子系统与板块关联说明"), twoWords.slice(0, 120));
+      ok("三字词单命中条目不混入召回", !twoWords.includes("子系统说明"), twoWords.slice(0, 120));
       return;
     }
     case "scope-inscope": {

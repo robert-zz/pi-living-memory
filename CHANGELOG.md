@@ -6,6 +6,10 @@
 
 - **情景记忆回放 `bun benchmarks/run.ts --episodes`**：新增 `benchmarks/episodes-gold.jsonl`（5 道可答题 + 2 道 absent 题，脱敏虚构文本，覆盖关键词直命中、两轮后增量消息、跨月目录、超 2000 字符截断、同会话 `-2` 轮转分段与无命中）；`loadEpisodesGold()` 校验 `id` 唯一 / `question` 非空 / `sessions` 非空 / `expect.session|contains|none` 至少一项且 `none` 不与另两项并存（错误文案带 `文件:行号（id）`）。运行在临时 HOME 按 `episodes/YYYY/MM/<session>.jsonl.gz` 格式写入夹具后调用 `searchEpisodes`，逐案 PASS/FAIL 并汇总 `PASS 情景记忆 7/7`；报告型、不联网不调模型、不进发布门禁。
 
+### Changed
+
+- **相邻重叠的中文 bigram 只计一次命中**：`extensions/src/recall.ts` 打分循环统计最少命中数时，把相邻且 `prevHit` 末字 === `t` 首字的中文 2 字词元视为同一词片段，只计 1 次 `hits`（`score` 仍累加两个词元的 idf*weight；未命中/被高频闸门过滤的词元不更新 `prevHit`）。修掉三字词切出的重叠 bigram 被当成 2 次命中、绕过最少命中闸的假阳性：基准 absent 拒答 0.7000→0.7500（14/20→15/20，q063 判空），Recall@3 0.9333 / Recall@5 0.9333 / MRR@3 0.8778 与掉出 gold 0 不变；补 `recall-bigram-merge` 用例（三字词单命中不放行、四字词与不重叠词仍可凑够 2 命中）。
+
 ### Fixed
 
 - **多值 `scope` 含 `global` 时被误排除**：`extensions/src/scope.ts` 的 `inScope` 旧实现只把整串 `scope === "global"` 当全库可见，`global,project:fuye` / `project:pi-living-memory,global` 在 cwd 项目名不匹配时被误排除；现在先按逗号 token 化，任一项精确等于 `global` 即全库可见（空 cwd / 空 basename 的放行不变，`project:global` 仍按项目名 `global` 匹配）。补 `scope-inscope` 用例覆盖多值含 `global`、项目匹配、空 scope、空 cwd 与召回语料过滤端到端。
