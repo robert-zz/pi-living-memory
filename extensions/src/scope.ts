@@ -10,14 +10,15 @@ import { entryStore } from "./stores/entry-store";
 
 export function inScope(e: { meta: Meta }, cwd?: string): boolean {
   const s = e.meta.scope || "global";
-  if (s === "global") return true;
+  const tokens = s.split(",").map((t) => t.trim());
+  // 多值 scope 中任一项为 global 即全库可见（旧版只认整串 === "global"，global,project:fuye 在项目外被误排除）
+  if (tokens.includes("global")) return true;
   if (!cwd) return true; // 拿不到 cwd 时宁多勿漏
   const base = path.basename(cwd);
   if (!base) return true;
   // 逐 token 精确比对（旧版 s.includes(base) 会让 acme 误配 acme.com）
-  return s
-    .split(",")
-    .map((t) => t.trim().replace(/^(?:workspace|project):/, ""))
+  return tokens
+    .map((t) => t.replace(/^(?:workspace|project):/, ""))
     .some((t) => t !== "" && t === base);
 }
 

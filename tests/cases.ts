@@ -126,6 +126,7 @@ export const CASES: Meta[] = [
   { id: "episodes-prune", title: "情景记忆：episode_prune dry_run/物理删除/meta+索引清理/日闸自动 prune", seed: "basic" },
   { id: "episodes-write-fail", title: "情景记忆：目录只读写失败只记一行 activity.log，主流程不受影响", seed: "basic" },
   { id: "evidence-active-status", title: "证据：活动条目任意状态累积（confirmed/explicit/抽取冲突；superseded/expired 不记）", seed: "basic" },
+  { id: "scope-inscope", title: "scope：inScope 多值含 global / 项目匹配 / 空 cwd 默认可见", seed: "empty" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -3459,6 +3460,30 @@ async function body(id: string, home: string) {
       ok("episodes 目录只读时 episode_prune 不抛异常", pr.includes("没有超过保留期") || pr.includes("episode_prune"), pr.slice(0, 100));
       fs.chmodSync(epDir, 0o700);
       setClock(systemClock);
+      return;
+    }
+    case "scope-inscope": {
+      const { inScope } = await import("./under-test/src/scope.ts");
+      const m = (scope: string) => ({ meta: { id: "20260101-000000-sc01", subject: "scope 测试", scope } });
+      ok("多值 scope 含 global（global 在前）任意 cwd 可见", inScope(m("global,project:fuye"), "/work/proj/other") === true);
+      ok("多值 scope 含 global（global 在后）任意 cwd 可见", inScope(m("project:pi-living-memory,global"), "/work/proj/whatever") === true);
+      ok("单 project 同名 cwd 可见", inScope(m("project:acme"), "/work/proj/acme") === true);
+      ok("单 project 异名 cwd 排除", inScope(m("project:acme"), "/work/proj/other") === false);
+      ok("workspace+project 同项目可见", inScope(m("workspace:acme,project:acme"), "/work/proj/acme") === true);
+      ok("空 scope 缺省按 global 可见", inScope(m(""), "/work/proj/anything") === true);
+      ok("空 cwd 时任何 scope 都放行", inScope(m("project:acme"), undefined) === true && inScope(m("project:acme"), "") === true);
+      ok("cwd 无 basename 时放行", inScope(m("project:acme"), "/") === true);
+      // 端到端：召回语料筛选走 inScope，多值含 global 的条目在项目外仍进候选、纯 project 条目在异名 cwd 被排除
+      writeEntry(home, { id: "20260101-000001-sc01", kind: "decision", subject: "多值全局召回样例", body: "多值全局召回样例正文。", scope: "global,project:fuye" });
+      writeEntry(home, { id: "20260101-000002-sc02", kind: "decision", subject: "仅项目可见样例", body: "仅项目可见样例正文。", scope: "project:acme" });
+      await load(home, AUTO_OFF);
+      const { recallLineCounted } = await import("./under-test/src/search.ts");
+      const multi = recallLineCounted("多值 样例", "/work/proj/other", new Set()).line;
+      ok("召回语料按 inScope 过滤：多值含 global 在项目外仍命中", multi.includes("多值全局召回样例"), multi.slice(0, 120));
+      const scoped = recallLineCounted("仅项 可见", "/work/proj/other", new Set()).line;
+      ok("召回语料按 inScope 过滤：纯 project 在异名 cwd 不命中", !scoped.includes("仅项目可见样例"), scoped.slice(0, 120));
+      const scopedHit = recallLineCounted("仅项 可见", "/work/proj/acme", new Set()).line;
+      ok("召回语料按 inScope 过滤：纯 project 在同名 cwd 命中", scopedHit.includes("仅项目可见样例"), scopedHit.slice(0, 120));
       return;
     }
     case "evidence-active-status": {

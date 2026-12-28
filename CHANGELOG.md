@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- **多值 `scope` 含 `global` 时被误排除**：`extensions/src/scope.ts` 的 `inScope` 旧实现只把整串 `scope === "global"` 当全库可见，`global,project:fuye` / `project:pi-living-memory,global` 在 cwd 项目名不匹配时被误排除；现在先按逗号 token 化，任一项精确等于 `global` 即全库可见（空 cwd / 空 basename 的放行不变，`project:global` 仍按项目名 `global` 匹配）。补 `scope-inscope` 用例覆盖多值含 `global`、项目匹配、空 scope、空 cwd 与召回语料过滤端到端。
 - **活动条目证据累积不再只限 `inference`**：`remember` 查重命中与抽取 conflict 路径现在对任意活动状态（`confirmed` / `explicit` / `event` / `inference`）调用 `appendEvidence`，显式重述记 `restate`、同事实重复/抽取再次命中记 `repeat`（同日同源去重不变）；`superseded` / `expired` 不记。`auto-fact-evidence` 等门槛不变，已 `confirmed` 条目累积的证据用于 `promote_scan` 展示与后续判断。
 
 ## [0.4.0] - 2026-12-19

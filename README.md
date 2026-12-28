@@ -37,7 +37,7 @@ sends the tail of each conversation to *your own* model provider for memory extr
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 114 cases, 724 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 115 cases, 735 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -281,7 +281,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (114 cases / 724 assertions, about 5s)
+bun tests/run.ts            # all (115 cases / 735 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```
