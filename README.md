@@ -37,7 +37,7 @@ sends the tail of each conversation to *your own* model provider for memory extr
 (`LIVING_MEMORY_EXTRACT=0` disables). Every side effect is spelled out under
 [Before installing: default behavior](#before-installing-default-behavior).
 
-**Tests** - `bun tests/run.ts`: 112 cases, 703 assertions, all against a temporary HOME -
+**Tests** - `bun tests/run.ts`: 114 cases, 724 assertions, all against a temporary HOME -
 never your real store.
 
 **Dependencies** - `typebox` and `@earendil-works/*` come from the Pi host. They are declared
@@ -107,7 +107,7 @@ Every derived index is checked by a `directory mtime + file count` or `mtime + s
 
 ### `remember`
 
-Write one fact. Admission kinds: `preference` / `constraint` / `commitment` / `relation` / `correction` / `decision` / `outcome`. Required: `kind subject text basis source`; `basis=inference` must carry `confidence`: **>= 0.85 is written directly as fact (`status=confirmed`)**, below the threshold it stays `pending` (the weak-inference tier); `kind=relation` and `action_impact=needs-confirm` always need manual confirmation, whatever the confidence. When an active entry already exists for the same `subject+kind`, the write is rejected and you are told to use `living_memory_update action=supersede` (so contradictory facts never coexist); the one exception is an old entry still marked `inference`: a repeat write does not create a new entry, it appends evidence to the old one (`repeat`, or a user restatement as `restate`), see "Inference promotion" below.
+Write one fact. Admission kinds: `preference` / `constraint` / `commitment` / `relation` / `correction` / `decision` / `outcome`. Required: `kind subject text basis source`; `basis=inference` must carry `confidence`: **>= 0.85 is written directly as fact (`status=confirmed`)**, below the threshold it stays `pending` (the weak-inference tier); `kind=relation` and `action_impact=needs-confirm` always need manual confirmation, whatever the confidence. When an active entry already exists for the same `subject+kind` with a similar body, the write does not create a new entry: it appends evidence to the existing active entry (`repeat`, or a user restatement as `restate`) — for any active status (`confirmed` / `explicit` / `event` / `inference`); `superseded` / `expired` entries never receive evidence. Otherwise the write is rejected and you are told to use `living_memory_update action=supersede` (so contradictory facts never coexist), see "Inference promotion" below.
 
 ### `living_memory` (query)
 
@@ -253,7 +253,7 @@ In other words: **without human intervention, high-confidence inference directly
 
 An inference entry (`status=inference`) carries `confidence` (0-1, self-rated by the extraction model) and `evidence` (JSON array, each `{at, kind, id, note}`, at most 20 items) in its frontmatter.
 
-**Evidence accumulation** (automatic): when the same fact shows up again no new entry is created, evidence is appended - a duplicate `remember` records `repeat` (same day and same source deduplicated), a user restatement records `restate`, an extractor hit again records `repeat`.
+**Evidence accumulation** (automatic): when the same fact shows up again no new entry is created, evidence is appended to the active entry regardless of status (`confirmed` / `explicit` / `event` / `inference`) - a duplicate `remember` records `repeat` (same day and same source deduplicated), a user restatement records `restate`, an extractor hit again records `repeat`; `superseded` / `expired` entries are never updated. Evidence on `inference` entries drives auto-fact; on all active entries it is shown in `promote_scan` and available to auto-fact.
 
 **Composite score** (`living_memory_update action=promote_scan`, read-only):
 
@@ -281,7 +281,7 @@ score = confidence * 0.40                  # self-rating contributes at most 40%
 ## Tests
 
 ```bash
-bun tests/run.ts            # all (112 cases / 703 assertions, about 5s)
+bun tests/run.ts            # all (114 cases / 724 assertions, about 5s)
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

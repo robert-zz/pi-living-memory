@@ -593,10 +593,10 @@ async function runExtraction(text: string, userText: string, ctx: any, reason: s
     for (const { candidate, verdict } of decisions) {
       const { kind, subject, body, confidence } = candidate;
       if (verdict === "conflict") {
-        // 同一推断再次被抽取到：算一次复现证据（不新建条目，不改 confidence）
+        // 活动条目（confirmed / explicit / event / inference）再次被抽取到：算一次复现证据（不新建条目，不改 confidence）
         // verdict 只带布尔，复现证据需要条目本体，只在冲突这条少数路径上再取一次
         const dup = entryStore.findConflicting(kind, subject, body);
-        if (dup?.meta.status === "inference")
+        if (dup && dup.meta.status !== "superseded" && dup.meta.status !== "expired")
           appendEvidence(dup, { at: new Date(clock.now()).toISOString(), kind: "repeat", id: `extract-${reason}`, note: "抽取器再次命中同一事实" });
         continue;
       }

@@ -73,7 +73,7 @@ pi install /path/to/pi-living-memory
 
 ### `remember`
 
-写一条事实。准入五类：`preference` / `constraint` / `commitment` / `relation` / `correction` / `decision` / `outcome`。必填 `kind subject text basis source`；`basis=inference` 必须带 `confidence`：**≥ 0.85 直接按事实写入（`status=confirmed`）**，低于门槛才保持 `pending`（「推断·弱」档）；`kind=relation` 与 `action_impact=needs-confirm` 无论置信度都仍需人工确认。同 `subject+kind` 已有活动条目时会被拦下，要求改用 `living_memory_update action=supersede`（避免并存矛盾事实）；唯一例外是旧条目仍为 `inference`：此时重复写入不会新建，而是给旧条目追加一条证据（`repeat` 或用户原话的 `restate`），见下节「推断转正」。
+写一条事实。准入五类：`preference` / `constraint` / `commitment` / `relation` / `correction` / `decision` / `outcome`。必填 `kind subject text basis source`；`basis=inference` 必须带 `confidence`：**≥ 0.85 直接按事实写入（`status=confirmed`）**，低于门槛才保持 `pending`（「推断·弱」档）；`kind=relation` 与 `action_impact=needs-confirm` 无论置信度都仍需人工确认。同 `subject+kind` 已有活动条目且正文相似时不会新建，而是给该活动条目追加一条证据（`repeat` 或用户原话的 `restate`）——对任意活动状态（`confirmed` / `explicit` / `event` / `inference`）都生效，`superseded` / `expired` 条目不记；否则写入会被拦下，要求改用 `living_memory_update action=supersede`（避免并存矛盾事实），见下节「推断转正」。
 
 ### `living_memory`（检索）
 
@@ -200,7 +200,7 @@ pi install /path/to/pi-living-memory
 
 推断条目（`status=inference`）的 frontmatter 带 `confidence`（抽取模型自评 0–1）与 `evidence`（JSON 数组，每条 `{at, kind, id, note}`，最多 20 条）。
 
-**证据累积**（自动）：同一事实再次出现时不新建条目，只追加证据——`remember` 重复写入记 `repeat`（同一天同一来源去重）、用户原话重述记 `restate`、抽取器再次命中记 `repeat`。
+**证据累积**（自动）：同一事实再次出现时不新建条目，只给该活动条目追加证据（对 `confirmed` / `explicit` / `event` / `inference` 任意活动状态都记，`superseded` / `expired` 不记）——`remember` 重复写入记 `repeat`（同一天同一来源去重）、用户原话重述记 `restate`、抽取器再次命中记 `repeat`。`inference` 条目上的证据供自动转正使用，所有活动条目的证据都供 `promote_scan` 与 `auto-fact` 使用。
 
 **复合分**（`living_memory_update action=promote_scan`，只读）：
 
@@ -228,7 +228,7 @@ score = confidence × 0.40        # 自评最多 40%
 ## 测试
 
 ```bash
-bun tests/run.ts            # 全部（112 用例 / 703 断言，约 5s）
+bun tests/run.ts            # 全部（114 用例 / 724 断言，约 5s）
 bun tests/run.ts --only brief
 bun tests/run.ts --list
 ```

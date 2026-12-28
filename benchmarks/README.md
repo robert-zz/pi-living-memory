@@ -3,13 +3,15 @@
 回答「这次改动有没有把真实提问的检索变差」——只评检索，不做全自动答案判定。
 65 条真实提问的 `gold` 是期望命中的条目 id；答案对不对由人工抽检校准（见文末）。
 另含 `--extract` 抽取决策回放：只测「解析 → 归一 → 硬闸 → 冲突/配额」这层，不联网、报告型、不进发布门禁（见文末）。
+`--episodes` 情景记忆回放：在临时 HOME 写入脱敏会话夹具后调用 `searchEpisodes`，报告型、不进发布门禁（见文末「情景记忆回放」）。
 
 ```
 benchmarks/
   questions.jsonl     # 65 题：{id, q, cat, scope, gold}；gold=[] 表示 absent（20 题，库里没有）
   questions-retired.jsonl  # 8 题：退役金标原行 + retired_at / retire_reason
   extract-gold.jsonl  # 37 条抽取回放夹具：model_out + expect（录制样本，脱敏）
-  run.ts              # 跑分 + 自检 + 基线门禁（--extract 走抽取回放）
+  episodes-gold.jsonl # 7 条情景记忆回放夹具（5 可答 + 2 absent，虚拟脱敏文本）
+  run.ts              # 跑分 + 自检 + 基线门禁（--extract 抽取回放 / --episodes 情景记忆回放）
   baseline.json       # 发布门禁基线（--update-baseline 生成）
   README.md
 ```
@@ -83,6 +85,7 @@ bun benchmarks/run.ts
 # 抽取决策回放（不联网、报告型）
 bun benchmarks/run.ts --extract
 bun benchmarks/run.ts --extract --memory /tmp/memcopy
+bun benchmarks/run.ts --episodes       # 情景记忆回放（临时 HOME 夹具，报告型）
 bun benchmarks/run.ts --extract-live   # 只打印说明，不联网
 
 # 库副本（先用 cp -a 固定快照，避免跑分期间库被会话改写）
@@ -213,3 +216,28 @@ S3 空操作：`extensions/src/manifest.ts:131` 的索引词元即 `tokensOf(sub
    - `autoFactable`：auto-fact 门槛与 kind 排除面。
 
 改完只重跑 `bun benchmarks/run.ts --extract`；报告型指标不进发布门禁，自检底线只有「所有用例跑完不抛异常」（抛异常才退出 1）。
+
+## 情景记忆回放（--episodes，报告型，不进发布门禁）
+
+只测 `extensions/src/episodes.ts` 的 `searchEpisodes` 这一层：在临时 HOME 里按真实写入格式（`episodes/YYYY/MM/<session>.jsonl.gz`，每行 `{ts, role, text}`，单条 >2000 字符截断加 `…`，同目录 `meta.json` 记 `{sessionId, cwd, started_at, updated_at, lines}`）写入夹具会话，再按夹具问题调用 `searchEpisodes(question, { cwd, days })`。不联网、不调模型、原库零写入，临时目录用完递归删除。
+
+```bash
+bun benchmarks/run.ts --episodes
+```
+
+夹具 `benchmarks/episodes-gold.jsonl`（当前 7 案：5 道可答 + 2 道 absent），每行一个 JSON 对象：
+
+```json
+{"id":"ep-01","family":"episodes-recall","question":"…","days":90,
+ "sessions":[{"session":"aaaa1111-…","cwd":"/work/proj/demo","ts":"2026-12-15T10:00:00.000Z",
+              "messages":[{"role":"user","ts":"…","text":"…"},{"role":"assistant","ts":"…","text":"…"}]}],
+ "expect":{"session":"aaaa1111…","contains":"…"}}
+```
+
+- 校验（`loadEpisodesGold`）：`id` 唯一、`question` 非空、`sessions` 非空；`expect.session` / `expect.contains` / `expect.none` 至少有一项，且 `none:true` 不与另两项并存；错误文案带 `文件:行号（id）`。
+- 断言：可答题要求返回文本含 `expect.session` 前 8 位与 `expect.contains`；absent 题要求返回「无命中」。`days` 给了就透传。
+- `cwd` / scope：夹具每条 session 的 `cwd` 写入 `meta.json`，运行器用首条 session 的 `cwd` 调用，与 `meta.json` 的 `scope` 一致（`searchEpisodes` 按 `path.basename(cwd)` 匹配 `project:<名>`，不传 `cwd` 则全局可见）。
+- 覆盖：①关键词直命中 ②两轮后增量消息 ③跨月目录 ④>2000 字符截断长文本 ⑤同会话 `-2` 轮转分段后仍命中 ⑥⑦ absent（查询词在夹具会话里不存在）。同会话第二次出现写成 `<session>-2.jsonl.gz`。
+- 输出：逐案 `PASS/FAIL`，失败时逐条打印 `MISS <id> …`，末行汇总 `PASS 情景记忆 7/7`（有失败则 `FAIL 情景记忆 N/7`）。
+- 报告型：失败不改退出码（仅夹具写盘等基础设施异常才退出 1），不进发布门禁。
+- 夹具内容是脱敏的虚构文本（中文占位话题），不含真实用户内容或本机路径。

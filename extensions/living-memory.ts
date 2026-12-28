@@ -237,23 +237,19 @@ export default function (pi: ExtensionAPI) {
         return { content: [{ type: "text", text: "basis=inference 必须带 confidence（0-1）。" }] };
       const dup = entryStore.findConflicting(p.kind, p.subject, p.text);
       if (dup) {
-        // 推断条目被再次提及：记证据而不是新建（第二步）；显式陈述算最强证据 restate
-        if (dup.meta.status === "inference" && (p.basis === "inference" || p.basis === "explicit")) {
+        // 活动条目被再次提及：任意状态都记证据而不是新建；显式陈述算最强证据 restate
+        if (dup.meta.status !== "superseded" && dup.meta.status !== "expired") {
           const note = appendEvidence(dup, {
             at: new Date(clock.now()).toISOString(),
             kind: p.basis === "explicit" ? "restate" : "repeat",
             id: (p.source ?? "").slice(0, 40) || "remember",
             note: p.basis === "explicit" ? "用户原话重述" : "同一事实再次出现",
           });
-          if (note)
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: `${note}\n（同一事实不新建条目；越过门槛后请用 living_memory_update confirm 转正。）`,
-                },
-              ],
-            };
+          if (note) {
+            const hint =
+              dup.meta.status === "inference" ? "\n（同一事实不新建条目；越过门槛后请用 living_memory_update confirm 转正。）" : "";
+            return { content: [{ type: "text", text: `${note}${hint}` }] };
+          }
         }
         return {
           content: [

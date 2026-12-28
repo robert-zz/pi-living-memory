@@ -254,6 +254,8 @@ flowchart TD
 
 `session_before_compact` 会再触发一次同样的流水线——对话将被摘要化之前，先把还没落库的候选捞出来，防压缩丢失。
 
+冲突分流（`findConflicting` 命中活动条目）对任意活动状态（`confirmed` / `explicit` / `event` / `inference`）记一次复现/重述证据（`appendEvidence`，`repeat` / `restate`），供 `promote_scan` 与 `auto-fact` 使用；`superseded` / `expired` 不记。
+
 `source=extract` 的近 30 天产出统计不读 `activity.log`：直接从 `entries/` + `expired/` 条目磁盘现算（日志会轮转，删除的条目不计）。
 
 ## 7. 为什么不直接用数据库

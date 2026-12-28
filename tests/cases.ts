@@ -102,6 +102,7 @@ export const CASES: Meta[] = [
   { id: "extract-gate-replay-matrix", title: "抽取硬闸：回放矩阵（缺失/短/对不上/合法/hash/围栏）", seed: "empty" },
   { id: "extract-parse-embedded-fence", title: "抽取解析：JSON 数组内嵌 ``` 不误剥 + parseCode 回归", seed: "empty" },
   { id: "extract-gold-loader-gate", title: "抽取夹具：expect.gate 缺失/非法报错 + 真实 37 案校验", seed: "empty" },
+  { id: "episodes-gold-loader", title: "情景记忆夹具：loader 坏夹具报错文案 + 真实 7 案校验", seed: "empty" },
   { id: "extract-gate-replay-stats", title: "抽取闸回放：误杀率 / 闸期望不符 / pass 案被闸候选的纯函数口径", seed: "empty" },
   { id: "extract-outcome-30d", title: "抽取产出：近 30 天抽取/确认/过期/被改写按磁盘统计", seed: "basic" },
   { id: "supersede-review-not-due", title: "纠正：supersede 新条目不继承已到期的复核日 / 硬期限", seed: "basic" },
@@ -124,6 +125,7 @@ export const CASES: Meta[] = [
   { id: "episodes-index", title: "情景记忆：索引懒建/删除重建/v 不符/文件集合与 mtime 失配", seed: "basic" },
   { id: "episodes-prune", title: "情景记忆：episode_prune dry_run/物理删除/meta+索引清理/日闸自动 prune", seed: "basic" },
   { id: "episodes-write-fail", title: "情景记忆：目录只读写失败只记一行 activity.log，主流程不受影响", seed: "basic" },
+  { id: "evidence-active-status", title: "证据：活动条目任意状态累积（confirmed/explicit/抽取冲突；superseded/expired 不记）", seed: "basic" },
 ];
 
 const fmText = (fields: Record<string, string>, body: string) =>
@@ -327,7 +329,10 @@ async function body(id: string, home: string) {
       const idx = JSON.parse(read(home, "index.json") || "{}");
       ok("索引同步新增行", (idx.rows ?? []).some((r: any) => r.id === id1), `rows=${(idx.rows ?? []).length}`);
       const r2 = out(await L.call("remember", { kind: "decision", subject: "查重主题", text: "查重主题：第一条结论，走方案 A 可回滚。", basis: "explicit", source: "test" }));
-      ok("同 subject/kind 被拦", r2.includes("已有同 subject+kind"), r2.split("\n")[0].slice(0, 50));
+      ok("活动条目重复命中记 restate 证据", r2.includes("证据 +1") && r2.includes("restate"), r2.split("\n")[0].slice(0, 60));
+      ok("活动条目 evidence 落进 frontmatter", /evidence: .*"restate"/.test(read(home, `entries/${id1}.md`)), (read(home, `entries/${id1}.md`).match(/evidence: [^\n]{0,40}/) ?? [""])[0].slice(0, 60));
+      const r2b = out(await L.call("remember", { kind: "decision", subject: "查重主题", text: "查重主题：第一条结论，走方案 A 可回滚。", basis: "explicit", source: "test" }));
+      ok("同日同源去重后再命中 → 同 subject/kind 被拦", r2b.includes("已有同 subject+kind"), r2b.split("\n")[0].slice(0, 50));
       const r3 = out(await L.call("remember", { kind: "preference", subject: "查重主题", text: "不同 kind 可写入", basis: "explicit", source: "test" }));
       ok("不同 kind 放行", r3.includes("已记入"), r3.split("\n")[0].slice(0, 40));
       return;
@@ -1388,7 +1393,8 @@ async function body(id: string, home: string) {
     }
     case "due-empty-soon": {
       const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
-      // 种子里的到期项改成未到期，库里就没有到期条目
+      // 种子里的条目改成远期未到期，库里就没有到期条目（2027-01-01 在 2026-12 已落进 7 日窗口）
+      writeEntry(home, { id: "20260101-000001-a1b2", kind: "decision", subject: "测试决策甲", body: "测试决策甲的正文：简报与检索用。", review_after: "2027-12-31" });
       writeEntry(home, { id: "20260101-000002-c3d4", kind: "constraint", subject: "测试约束乙", scope: "global,project:acme", body: "测试约束乙正文：到期档验证。", review_after: "2027-12-31" });
       writeEntry(home, { id: "20251201-000006-sf06", kind: "outcome", subject: "即将到期条目", body: "即将到期条目正文。", review_after: soon });
       await load(home, AUTO_OFF);
@@ -2146,6 +2152,51 @@ async function body(id: string, home: string) {
       ok("真实夹具 gate=pass 32 案", fixtures.filter((r) => r.expect.gate === "pass").length === 32, fixtures.filter((r) => r.expect.gate === "pass").length);
       ok("真实夹具 gate=unverified 3 案", fixtures.filter((r) => r.expect.gate === "unverified").length === 3, fixtures.filter((r) => r.expect.gate === "unverified").length);
       ok("真实夹具 gate=noise 2 案", fixtures.filter((r) => r.expect.gate === "noise").length === 2, fixtures.filter((r) => r.expect.gate === "noise").length);
+      return;
+    }
+    case "episodes-gold-loader": {
+      const { loadEpisodesGold } = await import("../benchmarks/run.ts");
+      const dir = fs.mkdtempSync(path.join(home, "episodes-gold-"));
+      const session = "loader000-1111-4aaa-8bbb-000000000001";
+      const base = {
+        family: "episodes-recall",
+        question: "测试提问",
+        days: 90,
+        sessions: [{ session, cwd: "/work/proj/demo", ts: "2026-12-15T10:00:00.000Z", messages: [{ role: "user", ts: "2026-12-15T10:00:00.000Z", text: "（脱敏）测试文本。" }] }],
+        expect: { session, contains: "测试文本" },
+      };
+      const write = (name: string, rows: unknown[]) => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+        return file;
+      };
+      const capture = (file: string) => {
+        try {
+          loadEpisodesGold(file);
+          return "";
+        } catch (e: any) {
+          return String(e?.message ?? e);
+        }
+      };
+      const dupErr = capture(write("dup.jsonl", [{ ...base, id: "dup-a" }, { ...base, id: "dup-a" }]));
+      const qErr = capture(write("no-question.jsonl", [{ ...base, id: "no-q", question: "   " }]));
+      const sErr = capture(write("no-sessions.jsonl", [{ ...base, id: "no-s", sessions: [] }]));
+      const bothErr = capture(write("both.jsonl", [{ ...base, id: "both", expect: { none: true, session } }]));
+      const expErr = capture(write("no-expect.jsonl", [{ ...base, id: "no-exp", expect: {} }]));
+      ok("id 重复 → 报错带 文件:行号（id）", dupErr.includes(":2（dup-a）") && dupErr.includes("id 重复"), dupErr);
+      ok("question 为空 → 报错带 文件:行号（id）", qErr.includes(":1（no-q）") && qErr.includes("question"), qErr);
+      ok("sessions 为空 → 报错带 文件:行号（id）", sErr.includes(":1（no-s）") && sErr.includes("sessions"), sErr);
+      ok("expect.none 与 session 并存 → 报错带 文件:行号（id）", bothErr.includes(":1（both）") && bothErr.includes("并存"), bothErr);
+      ok("expect 三项全空 → 报错带 文件:行号（id）", expErr.includes(":1（no-exp）") && expErr.includes("至少要有"), expErr);
+      const fixtureFile = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "benchmarks", "episodes-gold.jsonl");
+      const fixtures = loadEpisodesGold(fixtureFile);
+      ok("真实夹具 7 案加载通过", fixtures.length === 7, `${fixtures.length} 案`);
+      ok("真实夹具 id 唯一且 question 非空", new Set(fixtures.map((r) => r.id)).size === 7 && fixtures.every((r) => r.question.trim().length > 0));
+      const positives = fixtures.filter((r) => !r.expect.none);
+      const absents = fixtures.filter((r) => r.expect.none === true);
+      ok("真实夹具 5 道可答题（均带 session + contains）", positives.length === 5 && positives.every((r) => !!r.expect.session && !!r.expect.contains));
+      ok("真实夹具 2 道 absent 题（none=true 且无 session/contains）", absents.length === 2 && absents.every((r) => !r.expect.session && !r.expect.contains));
+      ok("真实夹具 sessions 均非空且含 messages", fixtures.every((r) => r.sessions.length > 0 && r.sessions.every((x) => x.messages.length > 0)));
       return;
     }
     case "extract-gate-replay-stats": {
@@ -3408,6 +3459,57 @@ async function body(id: string, home: string) {
       ok("episodes 目录只读时 episode_prune 不抛异常", pr.includes("没有超过保留期") || pr.includes("episode_prune"), pr.slice(0, 100));
       fs.chmodSync(epDir, 0o700);
       setClock(systemClock);
+      return;
+    }
+    case "evidence-active-status": {
+      const L = await load(home, AUTO_OFF);
+      const ctx = mkCtx("/work/acme");
+      const r1 = out(
+        await L.call("remember", { kind: "preference", subject: "证据活动主题", text: "证据活动主题：报告先给结论。", basis: "inference", confidence: 0.9, source: "fixture 高置信" }, ctx),
+      );
+      const id1 = r1.match(/已记入长期记忆 ([0-9]{8}-[0-9]{6}-[a-z0-9]{4})/)?.[1] ?? "";
+      ok("0.9 推断直接 confirmed", /status=confirmed/.test(r1) && !!id1, r1.split("\n")[0].slice(0, 60));
+      const r2 = out(
+        await L.call("remember", { kind: "preference", subject: "证据活动主题", text: "证据活动主题：报告先给结论。", basis: "explicit", source: "user-restate" }, ctx),
+      );
+      ok("confirmed 重复命中记 restate 证据", r2.includes("证据 +1") && r2.includes("restate"), r2.split("\n")[0].slice(0, 60));
+      const p1 = path.join(mem(home), "entries", `${id1}.md`);
+      const txt1 = id1 && fs.existsSync(p1) ? fs.readFileSync(p1, "utf8") : "";
+      ok("confirmed 条目 evidence 落进 frontmatter", /evidence: .*"restate"/.test(txt1), (txt1.match(/evidence: [^\n]{0,50}/) ?? [""])[0].slice(0, 70));
+      ok("activity.log 记 evidence +1", /evidence \+1/.test(read(home, "activity.log")), read(home, "activity.log").split("\n").find((l) => l.includes("evidence +1")) ?? "");
+
+      // 抽取 conflict 路径对 confirmed 也记一笔：faux provider 走完整 scheduleExtraction → conflict
+      const compat = await import("@earendil-works/pi-ai/compat");
+      const faux = compat.registerFauxProvider();
+      faux.setResponses([
+        compat.fauxAssistantMessage([
+          compat.fauxText(
+            JSON.stringify([{ kind: "preference", subject: "证据活动主题", text: "证据活动主题：报告先给结论。", quote: "报告先给结论", confidence: 0.9 }]),
+          ),
+        ]),
+      ]);
+      const L2 = await load(home, { ...AUTO_OFF, LIVING_MEMORY_EXTRACT: "1", LIVING_MEMORY_EXTRACT_MODEL: "", LIVING_MEMORY_EXTRACT_TIMEOUT_MS: "1000" });
+      const xctx = mkCtx("/work/acme", { sessionId: "evidence-extract-1" });
+      xctx.model = faux.getModel();
+      xctx.modelRegistry = { getApiKey: async () => "faux-key" };
+      const entriesDir = path.join(mem(home), "entries");
+      const idsBefore = fs.readdirSync(entriesDir).filter((f) => f.endsWith(".md")).sort().join(",");
+      await L2.handlers.agent_end({ messages: [{ role: "user", content: [{ type: "text", text: "用户确认：报告先给结论。" }] }] });
+      await L2.handlers.agent_settled({ aborted: false }, xctx);
+      await L2.handlers.session_shutdown({}, xctx);
+      const txt1b = id1 && fs.existsSync(p1) ? fs.readFileSync(p1, "utf8") : "";
+      ok("抽取 conflict 对 confirmed 条目记 repeat 证据", /evidence: .*"repeat"/.test(txt1b), (txt1b.match(/evidence: [^\n]{0,90}/) ?? [""])[0].slice(0, 110));
+      const idsAfter = fs.readdirSync(entriesDir).filter((f) => f.endsWith(".md")).sort().join(",");
+      ok("抽取 conflict 不新建条目", idsBefore === idsAfter, `${idsBefore} vs ${idsAfter}`);
+      ok("activity.log 记抽取 conflict 的 evidence +1", /evidence \+1 .*kind=repeat/.test(read(home, "activity.log")), read(home, "activity.log").split("\n").filter((l) => l.includes("evidence +1")).slice(-1)[0] ?? "");
+
+      // superseded / expired 条目不记证据（findConflicting 只认活动条目，重复写入走新建）
+      writeEntry(home, { id: "20260101-000001-sup1", kind: "decision", status: "superseded", subject: "失效证据主题", body: "失效证据主题的正文。" });
+      const rSup = out(await L.call("remember", { kind: "decision", subject: "失效证据主题", text: "失效证据主题的正文。", basis: "explicit", source: "test-sup" }, ctx));
+      ok("superseded 条目不记证据（走新建）", rSup.includes("已记入") && !/evidence: .*"/.test(read(home, "entries/20260101-000001-sup1.md")), rSup.split("\n")[0].slice(0, 60));
+      writeEntry(home, { id: "20260101-000002-exp1", kind: "decision", status: "expired", subject: "过期证据主题", body: "过期证据主题的正文。" });
+      const rExp = out(await L.call("remember", { kind: "decision", subject: "过期证据主题", text: "过期证据主题的正文。", basis: "explicit", source: "test-exp" }, ctx));
+      ok("expired 条目不记证据（走新建）", rExp.includes("已记入") && !/evidence: .*"/.test(read(home, "entries/20260101-000002-exp1.md")), rExp.split("\n")[0].slice(0, 60));
       return;
     }
     default:

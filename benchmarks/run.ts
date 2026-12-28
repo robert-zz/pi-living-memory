@@ -10,6 +10,7 @@
  *   bun benchmarks/run.ts --memory /tmp/memcopy            # 指定库副本
  *   bun benchmarks/run.ts --update-baseline                 # 写入 benchmarks/baseline.json（不跑门禁）
  *   bun benchmarks/run.ts --extract                        # 抽取决策回放（不联网、报告型、无门禁）
+ *   bun benchmarks/run.ts --episodes                       # 情景记忆回放（临时 HOME 夹具，不联网、报告型、无门禁）
  *   bun benchmarks/run.ts --extract-live                   # 只打印说明，模型侧漂移需人工录制回包
  */
 
@@ -18,6 +19,7 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { performance } from "node:perf_hooks";
+import * as zlib from "node:zlib";
 
 import type { EntryIndex } from "../extensions/src/manifest";
 import type {
@@ -38,6 +40,7 @@ const ROOT = path.dirname(HERE);
 const QUESTIONS_FILE = path.join(HERE, "questions.jsonl");
 const BASELINE_FILE = path.join(HERE, "baseline.json");
 const EXTRACT_GOLD_FILE = path.join(HERE, "extract-gold.jsonl");
+const EPISODES_GOLD_FILE = path.join(HERE, "episodes-gold.jsonl");
 const EXTRACT_FAMILIES = ["clean", "self-ref", "duplicate", "over-quota", "invalid-field", "parse-failure", "conflict-with-existing", "gate-unverified", "gate-noise"] as const;
 /** 默认库：在改 HOME 之前取，之后的 os.homedir() 指向临时快照 */
 const DEFAULT_MEMORY = path.join(nodeOs.homedir(), ".pi", "agent", "memory");
@@ -86,20 +89,23 @@ function usage(): string {
   return [
     "用法：bun benchmarks/run.ts [--memory <dir>] [--baseline <path>] [--update-baseline]",
     "      bun benchmarks/run.ts --extract [--memory <dir>]",
+    "      bun benchmarks/run.ts --episodes",
     "      bun benchmarks/run.ts --extract-live",
     "  --memory <dir>      用指定记忆库副本做快照（默认 ~/.pi/agent/memory）",
     "  --baseline <path>   门禁基线文件（默认 benchmarks/baseline.json；负向测试用）",
     "  --update-baseline   把本次指标写入 benchmarks/baseline.json，不跑门禁",
     "  --extract           跑抽取决策回放（不联网、报告型指标、不进发布门禁）",
+    "  --episodes          跑情景记忆回放（临时 HOME 写入脱敏夹具后调用 searchEpisodes；报告型、不进发布门禁）",
     "  --extract-live      只打印说明：模型侧漂移需在 pi 会话内录制回包后人工核对",
   ].join("\n");
 }
 
-function parseArgs(argv: string[]): { memory: string; baseline: string; updateBaseline: boolean; extract: boolean; extractLive: boolean } {
+function parseArgs(argv: string[]): { memory: string; baseline: string; updateBaseline: boolean; extract: boolean; episodes: boolean; extractLive: boolean } {
   let memory: string | null = null;
   let baseline: string | null = null;
   let updateBaseline = false;
   let extract = false;
+  let episodes = false;
   let extractLive = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -119,6 +125,8 @@ function parseArgs(argv: string[]): { memory: string; baseline: string; updateBa
       updateBaseline = true;
     } else if (a === "--extract") {
       extract = true;
+    } else if (a === "--episodes") {
+      episodes = true;
     } else if (a === "--extract-live") {
       extractLive = true;
     } else if (a === "--help" || a === "-h") {
@@ -128,7 +136,7 @@ function parseArgs(argv: string[]): { memory: string; baseline: string; updateBa
       throw new Error(`未知参数：${a}\n${usage()}`);
     }
   }
-  return { memory: memory ?? DEFAULT_MEMORY, baseline: baseline ?? BASELINE_FILE, updateBaseline, extract, extractLive };
+  return { memory: memory ?? DEFAULT_MEMORY, baseline: baseline ?? BASELINE_FILE, updateBaseline, extract, episodes, extractLive };
 }
 
 function loadQuestions(file: string): Question[] {
@@ -821,8 +829,210 @@ async function runExtractBenchmark(memoryDir: string) {
   }
 }
 
+// ---------- 情景记忆回放（--episodes）：临时 HOME 写夹具 → searchEpisodes，报告型 ----------
+
+const EPISODE_MAX_MSG_CHARS = 2000;
+
+export type EpisodesGoldMessage = { role: "user" | "assistant"; ts: string; text: string };
+export type EpisodesGoldSession = { session: string; cwd: string; ts: string; messages: EpisodesGoldMessage[] };
+export type EpisodesGoldExpect = { session?: string; contains?: string; none?: boolean };
+export type EpisodesGoldCase = {
+  id: string;
+  family: string;
+  question: string;
+  days?: number;
+  sessions: EpisodesGoldSession[];
+  expect: EpisodesGoldExpect;
+};
+
+type EpisodesCaseResult = { gold: EpisodesGoldCase; ok: boolean; actual: string; expected: string };
+
+/** 情景记忆夹具 JSONL：逐行校验，坏行带 `文件:行号（id）` 直接报错 */
+export function loadEpisodesGold(file: string = EPISODES_GOLD_FILE): EpisodesGoldCase[] {
+  if (!fs.existsSync(file)) throw new Error(`情景记忆夹具不存在：${file}`);
+  const lines = fs
+    .readFileSync(file, "utf8")
+    .split(/\r?\n/)
+    .filter((l) => l.trim());
+  const ids = new Set<string>();
+  return lines.map((line, i) => {
+    let row: any;
+    try {
+      row = JSON.parse(line);
+    } catch (e) {
+      throw new Error(`${file}:${i + 1} JSON 解析失败：${(e as Error).message}`);
+    }
+    const id = String(row?.id ?? "");
+    if (!id) throw new Error(`${file}:${i + 1} 缺 id`);
+    const at = `${file}:${i + 1}（${id}）`;
+    if (ids.has(id)) throw new Error(`${at} id 重复`);
+    ids.add(id);
+    const family = String(row?.family ?? "");
+    if (!family) throw new Error(`${at} family 不能为空`);
+    const question = String(row?.question ?? "");
+    if (!question.trim()) throw new Error(`${at} question 不能为空`);
+    let days: number | undefined;
+    if (row?.days !== undefined) {
+      days = Number(row.days);
+      if (!Number.isFinite(days) || days <= 0) throw new Error(`${at} days 必须是 > 0 的数字（${String(row.days)}）`);
+    }
+    if (!Array.isArray(row?.sessions) || row.sessions.length === 0) throw new Error(`${at} sessions 不能为空`);
+    const sessions: EpisodesGoldSession[] = row.sessions.map((s: any, si: number) => {
+      const session = String(s?.session ?? "");
+      if (!session) throw new Error(`${at} sessions[${si}].session 不能为空`);
+      const cwd = String(s?.cwd ?? "");
+      if (!cwd) throw new Error(`${at} sessions[${si}].cwd 不能为空`);
+      const ts = String(s?.ts ?? "");
+      if (!ts || !Number.isFinite(Date.parse(ts))) throw new Error(`${at} sessions[${si}].ts 不是可解析的时间（${ts}）`);
+      if (!Array.isArray(s?.messages) || s.messages.length === 0) throw new Error(`${at} sessions[${si}].messages 不能为空`);
+      const messages: EpisodesGoldMessage[] = s.messages.map((m: any, mi: number) => {
+        const role = m?.role;
+        if (role !== "user" && role !== "assistant")
+          throw new Error(`${at} sessions[${si}].messages[${mi}].role 必须是 user/assistant（${String(role)}）`);
+        const text = String(m?.text ?? "");
+        if (!text.trim()) throw new Error(`${at} sessions[${si}].messages[${mi}].text 不能为空`);
+        const mts = m?.ts === undefined ? ts : String(m.ts);
+        if (!Number.isFinite(Date.parse(mts)))
+          throw new Error(`${at} sessions[${si}].messages[${mi}].ts 不是可解析的时间（${mts}）`);
+        return { role, ts: mts, text };
+      });
+      return { session, cwd, ts, messages };
+    });
+    const rawExpect = row?.expect;
+    if (!rawExpect || typeof rawExpect !== "object" || Array.isArray(rawExpect))
+      throw new Error(`${at} expect 必须是对象`);
+    const noneRaw = rawExpect.none;
+    if (noneRaw !== undefined && typeof noneRaw !== "boolean") throw new Error(`${at} expect.none 必须是布尔值`);
+    const none = noneRaw === true;
+    const expectSession = rawExpect.session == null ? undefined : String(rawExpect.session);
+    const expectContains = rawExpect.contains == null ? undefined : String(rawExpect.contains);
+    if (expectSession !== undefined && !expectSession.trim()) throw new Error(`${at} expect.session 不能为空`);
+    if (expectContains !== undefined && !expectContains) throw new Error(`${at} expect.contains 不能为空`);
+    if (none && (expectSession || expectContains)) throw new Error(`${at} expect.none 不能与 session/contains 并存`);
+    if (!none && !expectSession && !expectContains) throw new Error(`${at} expect 至少要有 session / contains / none 之一`);
+    const expect: EpisodesGoldExpect = {};
+    if (none) expect.none = true;
+    if (expectSession) expect.session = expectSession;
+    if (expectContains) expect.contains = expectContains;
+    const item: EpisodesGoldCase = { id, family, question, sessions, expect };
+    if (days !== undefined) item.days = days;
+    return item;
+  });
+}
+
+/** 与 episodes.ts 的写入格式一致：`{ts, role, text}` 行 + 2000 字符截断 + 同目录 meta.json */
+function truncateEpisodeFixtureText(text: string): string {
+  return text.length > EPISODE_MAX_MSG_CHARS ? `${text.slice(0, EPISODE_MAX_MSG_CHARS - 1)}…` : text;
+}
+
+/** 同会话第二次出现写成 `<session>-2.jsonl.gz`（验证轮转分段仍能被检索）；meta 始终按 base session 记账 */
+function writeEpisodesFixtures(episodesDir: string, gold: EpisodesGoldCase[]): void {
+  type MetaEntry = { sessionId: string; cwd: string; started_at: string; updated_at: string; lines: number };
+  const metaByDir = new Map<string, Record<string, MetaEntry>>();
+  const countByDirSession = new Map<string, number>();
+  for (const c of gold) {
+    for (const s of c.sessions) {
+      const d = new Date(s.ts);
+      const yyyy = String(d.getUTCFullYear());
+      const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+      const dir = path.join(episodesDir, yyyy, mm);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const key = `${dir}\u0000${s.session}`;
+      const seen = countByDirSession.get(key) ?? 0;
+      countByDirSession.set(key, seen + 1);
+      const fileName = seen === 0 ? `${s.session}.jsonl.gz` : `${s.session}-${seen + 1}.jsonl.gz`;
+      const rows = s.messages.map((m) => ({ ts: m.ts, role: m.role, text: truncateEpisodeFixtureText(m.text) }));
+      const content = `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`;
+      fs.writeFileSync(path.join(dir, fileName), zlib.gzipSync(Buffer.from(content, "utf8")), { mode: 0o600 });
+      const meta = metaByDir.get(dir) ?? {};
+      const prev = meta[s.session];
+      meta[s.session] = {
+        sessionId: s.session,
+        cwd: s.cwd,
+        started_at: prev?.started_at ?? s.ts,
+        updated_at: s.ts,
+        lines: (prev?.lines ?? 0) + rows.length,
+      };
+      metaByDir.set(dir, meta);
+    }
+  }
+  for (const [dir, meta] of metaByDir) {
+    fs.writeFileSync(path.join(dir, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600 });
+  }
+}
+
+function printEpisodesReport(results: EpisodesCaseResult[]): void {
+  const positives = results.filter((r) => !r.gold.expect.none).length;
+  const absent = results.length - positives;
+  console.log("\n=== pi-living-memory 情景记忆回放 ===");
+  console.log(`fixtures：${path.relative(ROOT, EPISODES_GOLD_FILE)} · ${results.length} 案（可答 ${positives} / absent ${absent}）`);
+  console.log("口径：临时 HOME 写入脱敏夹具后调用 searchEpisodes；不联网、不调模型。报告型，不进发布门禁。");
+  console.log("");
+  for (const r of results) {
+    if (r.ok) console.log(`PASS ${r.gold.id} [${r.gold.family}] 命中期望：${r.expected}`);
+    else console.log(`FAIL ${r.gold.id} [${r.gold.family}] 期望 ${r.expected} / 实际 ${r.actual.split("\n")[0].slice(0, 100)}`);
+  }
+  const misses = results.filter((r) => !r.ok);
+  for (const r of misses) console.log(`MISS ${r.gold.id} 期望 ${r.expected} / 实际 ${r.actual.split("\n").join(" | ").slice(0, 160)}`);
+  console.log(`${misses.length ? "FAIL" : "PASS"} 情景记忆 ${results.length - misses.length}/${results.length}`);
+}
+
+async function runEpisodesBenchmark() {
+  const gold = loadEpisodesGold();
+  const home = fs.mkdtempSync(path.join(nodeOs.tmpdir(), "lm-episodes-bench-"));
+  const originalHome = process.env.HOME;
+  const originalStore = process.env.LIVING_MEMORY_STORE;
+  const originalTestHome = process.env.TEST_HOME;
+  const originalEpisodeDays = process.env.LIVING_MEMORY_EPISODE_DAYS;
+  process.env.HOME = home;
+  delete process.env.LIVING_MEMORY_STORE;
+  delete process.env.TEST_HOME;
+  process.env.LIVING_MEMORY_EPISODE_DAYS = "90";
+  const restoreHomedir = useSnapshotHome(home);
+  try {
+    const episodes = await import("../extensions/src/episodes");
+    const episodesDir = path.join(home, ".pi", "agent", "memory", "episodes");
+    writeEpisodesFixtures(episodesDir, gold);
+    const results: EpisodesCaseResult[] = [];
+    for (const c of gold) {
+      const first = c.sessions[0];
+      const expected = c.expect.none
+        ? "无命中"
+        : `session=${(c.expect.session ?? "").slice(0, 8)} contains=${c.expect.contains ?? ""}`;
+      let actual = "";
+      let pass = false;
+      try {
+        const opts: { cwd?: string; days?: number } = { cwd: first.cwd };
+        if (c.days !== undefined) opts.days = c.days;
+        actual = episodes.searchEpisodes(c.question, opts);
+        if (c.expect.none) pass = actual === "无命中";
+        else {
+          const sessionHit = c.expect.session ? actual.includes(c.expect.session.slice(0, 8)) : true;
+          const containsHit = c.expect.contains ? actual.includes(c.expect.contains) : true;
+          pass = sessionHit && containsHit && actual !== "无命中";
+        }
+      } catch (e: any) {
+        actual = `异常：${e?.message ?? String(e)}`;
+      }
+      results.push({ gold: c, ok: pass, actual, expected });
+    }
+    printEpisodesReport(results);
+  } finally {
+    restoreHomedir();
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalStore === undefined) delete process.env.LIVING_MEMORY_STORE;
+    else process.env.LIVING_MEMORY_STORE = originalStore;
+    if (originalTestHome === undefined) delete process.env.TEST_HOME;
+    else process.env.TEST_HOME = originalTestHome;
+    if (originalEpisodeDays === undefined) delete process.env.LIVING_MEMORY_EPISODE_DAYS;
+    else process.env.LIVING_MEMORY_EPISODE_DAYS = originalEpisodeDays;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
 async function main() {
-  const { memory, baseline: baselineFile, updateBaseline, extract, extractLive } = parseArgs(process.argv.slice(2));
+  const { memory, baseline: baselineFile, updateBaseline, extract, episodes, extractLive } = parseArgs(process.argv.slice(2));
   if (extractLive) {
     console.log(
       "--extract-live：不联网。模型侧漂移需在 pi 会话内按线上抽取器录制回包，再与本目录 fixtures 人工比对；脚本不做任何网络调用。",
@@ -832,6 +1042,10 @@ async function main() {
   }
   if (extract) {
     await runExtractBenchmark(memory);
+    return;
+  }
+  if (episodes) {
+    await runEpisodesBenchmark();
     return;
   }
   const questions = loadQuestions(QUESTIONS_FILE);
